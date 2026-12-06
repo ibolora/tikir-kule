@@ -1,0 +1,45 @@
+# Tıkır Kule: iPhone uygulamasını derler ve TestFlight'a yükler.
+# Depoda bu dosya ve tikir-ios.zip olmalı.
+workflows:
+  tikir-ios:
+    name: Tikir Kule iOS
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    integrations:
+      # Codemagic'te App Store Connect API anahtarına verdiğin ad (Hamam Tayfası ile aynı)
+      app_store_connect: "Codemagic MyVibe"
+    environment:
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.tikirkule.oyun
+      xcode: "26.4"
+    scripts:
+      - name: Projeyi ac
+        script: |
+          set -e
+          rm -rf ios
+          mkdir ios
+          unzip -q tikir-ios.zip -d ios
+      - name: Xcode projesini uret
+        script: |
+          set -e
+          brew install xcodegen
+          cd ios
+          # her yuklemede yeni ve daha buyuk bir yapi numarasi
+          sed -i '' "s/__YAPI__/$(date -u +%y%m%d%H%M)/" project.yml
+          xcodegen generate
+      - name: Imzalama ayarlari
+        script: xcode-project use-profiles
+      - name: IPA olustur
+        script: |
+          xcode-project build-ipa \
+            --project "ios/TikirKule.xcodeproj" \
+            --scheme "TikirKule"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        # ic test (kendi telefonun) icin Apple incelemesi gerekmez
+        submit_to_testflight: false
