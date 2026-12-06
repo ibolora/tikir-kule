@@ -133,25 +133,32 @@ globalThis.hamamVerify = verifyJws; // yalnız deneme için
 
 /* ---------- Eulerstream mesajını uygulamanın okuduğu düz biçime çevirir ---------- */
 const pick = (...v) => v.find(x => x !== undefined && x !== null && x !== '');
-/* profil resmi adresi: düz yazı, dizi ya da { urls | url | urlList } biçimlerinin hepsinden; https olanı, mümkünse .heic olmayanı seçer */
+/* profil resmi adresi: kullanıcı nesnesinin her biçiminden (düz yazı, dizi, { urls | url | urlList }, avatarThumb…) https olanı, mümkünse .heic olmayanı seçer */
 function picOf(...vals) {
-  const out = [];
-  const walk = v => {
-    if (!v) return;
-    if (typeof v === 'string') { if (/^https?:\/\//i.test(v)) out.push(v.replace(/^http:/i, 'https:')); }
-    else if (Array.isArray(v)) v.forEach(walk);
-    else if (typeof v === 'object') for (const k of ['urls', 'url', 'urlList', 'url_list']) walk(v[k]);
+  const bad = /badge|fans|medal|honor|border|frame|gift|sticker|rank/i;
+  const grab = re => {
+    const out = [];
+    const walk = (v, d, ok) => {
+      if (!v || d > 5) return;
+      if (typeof v === 'string') { if (ok && /^https?:\/\//i.test(v)) out.push(v.replace(/^http:/i, 'https:')); }
+      else if (Array.isArray(v)) v.forEach(x => walk(x, d + 1, ok));
+      else if (typeof v === 'object') for (const k of Object.keys(v)) { if (!bad.test(k)) walk(v[k], d + 1, ok || re.test(k)); }
+    };
+    vals.forEach(v => walk(v, 0, typeof v === 'string'));
+    return out;
   };
-  vals.forEach(walk);
-  return (out.find(x => !/\.heic/i.test(x)) || out[0] || '').slice(0, 600) || undefined;
+  let l = grab(/profile.?pic|avatar/i); if (!l.length) l = grab(/pic|thumb|image/i);
+  return (l.find(x => !/\.heic/i.test(x)) || l[0] || '').slice(0, 1000);
 }
 function flat(d) {
   const g = d.gift || d.giftDetails || d.extendedGiftInfo || {}, u = d.user || d.sender || d.fromUser || {};
   const end = pick(d.repeatEnd, g.repeatEnd, g.repeat_end, d.isRepeatEnd);
+  const pic = picOf(d.pic, d.profilePictureUrl, u.profilePictureUrl, u.profilePicture, d.profilePicture, u);
+  if (!pic) console.log('profil resmi yok; kullanıcı alanları: ' + Object.keys(u).slice(0, 30).join(','));
   return {
     userId: pick(u.userId, u.id, d.userId, d.senderId), uniqueId: pick(u.uniqueId, u.unique_id, d.uniqueId),
     nickname: pick(u.nickname, u.displayName, d.nickname),
-    pic: picOf(u.profilePictureUrl, u.profilePicture, u.avatarThumb, u.avatarMedium, u.avatarLarger, u.profilePic, d.profilePictureUrl, d.profilePicture),
+    pic: pic || undefined,
     giftId: pick(d.giftId, g.id, g.giftId, g.gift_id), giftName: pick(d.giftName, g.name, g.giftName),
     giftType: pick(d.giftType, g.giftType, g.gift_type, g.type),
     repeatCount: pick(d.repeatCount, d.comboCount, g.repeatCount, g.repeat_count, d.count),
