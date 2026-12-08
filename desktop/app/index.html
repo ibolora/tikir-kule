@@ -120,6 +120,25 @@ option{background:#10173a}
   background:radial-gradient(circle at 50% 35%,rgba(179,107,255,.55),rgba(179,107,255,.2));border:3px solid rgba(179,107,255,.9);box-shadow:0 6px 0 rgba(0,0,0,.35)}
 #touch button:active{transform:translateY(4px);box-shadow:0 2px 0 rgba(0,0,0,.35)}
 .coarse #touch{display:block}
+/* kamera: sağda yakınlaştır/uzaklaştır çubuğu + 1. şahıs; oda: tekme düğmesi */
+#zoomBar{position:absolute;right:calc(56px + var(--sar));top:45%;transform:translateY(-50%);display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:none}
+#zoomBar>*{pointer-events:auto}
+#zoomBar .zb{width:36px;height:36px;border-radius:12px;background:rgba(10,14,36,.7);border:1px solid var(--line);font-size:22px;font-weight:700;line-height:1;color:#fff;backdrop-filter:blur(5px);padding:0}
+#zoomBar .zb:active{transform:scale(.9)}
+#btnFP{margin-bottom:4px}
+#btnFP.on{background:rgba(77,210,255,.4);border-color:#4dd2ff;box-shadow:0 0 14px rgba(77,210,255,.55)}
+#zTrack{position:relative;width:36px;height:clamp(84px,20vh,170px);touch-action:none;cursor:pointer}
+#zTrack::before{content:'';position:absolute;left:50%;top:0;bottom:0;width:8px;margin-left:-4px;border-radius:6px;background:rgba(255,255,255,.16);border:1px solid var(--line)}
+#zKnob{position:absolute;left:50%;top:50%;width:24px;height:24px;margin:-12px 0 0 -12px;border-radius:50%;background:#fff;box-shadow:0 0 10px var(--a1),0 2px 4px rgba(0,0,0,.5);pointer-events:none}
+#btnKick{position:absolute;right:calc(24px + var(--sar));bottom:calc(40px + var(--sab));width:92px;height:92px;border-radius:50%;display:none;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:0;
+  font-size:14px;font-weight:800;letter-spacing:.06em;color:#fff;backdrop-filter:blur(6px);touch-action:manipulation;
+  background:radial-gradient(circle at 50% 35%,rgba(255,154,77,.75),rgba(255,90,60,.3));border:3px solid rgba(255,154,77,.95);box-shadow:0 6px 0 rgba(0,0,0,.35),0 0 24px rgba(255,154,77,.55);animation:kpulse .6s ease-in-out infinite alternate}
+#btnKick span{font-size:30px;line-height:1}
+#btnKick.show{display:flex}
+#btnKick:active{transform:translateY(4px);box-shadow:0 2px 0 rgba(0,0,0,.35)}
+#btnKick.cd{opacity:.45;filter:grayscale(.7);animation:none}
+.coarse #btnKick{right:calc(30px + var(--sar));bottom:calc(152px + var(--sab));width:80px;height:80px;font-size:12.5px}
+@keyframes kpulse{from{transform:scale(1)}to{transform:scale(1.07)}}
 #stickBase{position:absolute;width:128px;height:128px;margin:-64px 0 0 -64px;border-radius:50%;border:2px solid rgba(255,255,255,.35);
   background:rgba(255,255,255,.08);display:none;pointer-events:none}
 #stickKnob{position:absolute;left:50%;top:50%;width:56px;height:56px;margin:-28px 0 0 -28px;border-radius:50%;background:rgba(77,210,255,.55);border:2px solid #fff}
@@ -304,7 +323,7 @@ input[type=range]{padding:0;accent-color:var(--a1);width:min(240px,50vw)}
   .gmap{grid-template-columns:36px 1fr 74px 52px 30px;gap:5px}
   .gmap input,.gmap select{padding:7px 5px;font-size:13px}
 }
-@media (max-height:520px){ #meter{height:100px} #feed .gift:nth-child(n+4){display:none} }
+@media (max-height:520px){ #zTrack{height:80px} #zoomBar .zb{width:32px;height:32px;font-size:20px} #btnKick{width:76px;height:76px;bottom:calc(20px + var(--sab))} .coarse #btnKick{right:calc(150px + var(--sar));bottom:calc(30px + var(--sab));width:76px;height:76px} #meter{height:100px} #feed .gift:nth-child(n+4){display:none} }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
 .subbox{border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:12px;background:rgba(255,255,255,.04)}
@@ -487,7 +506,14 @@ body:not(.inroom) #hudRight .rowb.vc{display:none}
       <button class="playkey sm" id="btnRresBack"><span>ODAYA DÖN</span></button>
     </div>
   </div>
-  <div id="keyHint"><kbd>←↑↓→</kbd> / <kbd>WASD</kbd> = YÜRÜ &nbsp;·&nbsp; <kbd>SPACE</kbd> = ZIPLA &nbsp;·&nbsp; <kbd>Q</kbd><kbd>E</kbd> / fare sürükle = kamera &nbsp;·&nbsp; kırmızı <b>DEL</b> tuşu kırılır!</div>
+  <div id="keyHint"><kbd>←↑↓→</kbd> / <kbd>WASD</kbd> = YÜRÜ &nbsp;·&nbsp; <kbd>SPACE</kbd> = ZIPLA &nbsp;·&nbsp; <kbd>F</kbd> = TEKME &nbsp;·&nbsp; <kbd>Q</kbd><kbd>E</kbd> / fare sürükle = kamera &nbsp;·&nbsp; tekerlek = yakınlaş &nbsp;·&nbsp; <kbd>V</kbd> = 1. ŞAHIS &nbsp;·&nbsp; kırmızı <b>DEL</b> tuşu kırılır!</div>
+  <div id="zoomBar" aria-label="Kamera">
+    <button class="ib" id="btnFP" aria-pressed="false" title="1. şahıs görüş (V)">👁</button>
+    <button class="zb" id="zIn" aria-label="Yakınlaştır" title="Yakınlaştır (+)">+</button>
+    <div id="zTrack" role="slider" aria-label="Kamera yakınlığı" aria-valuemin="0" aria-valuemax="100"><div id="zKnob"></div></div>
+    <button class="zb" id="zOut" aria-label="Uzaklaştır" title="Uzaklaştır (−)">−</button>
+  </div>
+  <button id="btnKick" aria-label="Tekme at"><span>🦶</span>TEKME</button>
   <div id="stickBase"><div id="stickKnob"></div></div>
   <div id="touch"><button id="btnJump">ZIPLA</button></div>
 </div>
@@ -649,6 +675,8 @@ body:not(.inroom) #hudRight .rowb.vc{display:none}
         <div class="fld inl"><span>Ses seviyesi</span><input type="range" id="volIn" min="0" max="100"></div>
         <div class="fld inl"><span>Ses kapalı</span><input type="checkbox" id="muteIn"></div>
         <div class="fld inl"><span>Yayına bağlanınca hediye rehberini göster</span><input type="checkbox" id="legendIn"></div>
+        <div class="fld"><span>Kamera yakınlığı <b id="camZVal"></b></span><div class="row2" style="margin-top:0;align-items:center"><small>Yakın</small><input type="range" id="camZIn" min="0" max="100" step="1" style="flex:1"><small>Uzak</small></div></div>
+        <p class="help" style="margin-top:-4px">Her yeni oyun bu yakınlıkla başlar. Oyun içinde sağdaki çubukla (veya fare tekerleği / + − tuşları) geçici olarak değiştirebilirsin; 👁 düğmesi (V tuşu) 1. şahıs görüşe geçirir.</p>
         <div class="fld"><span>Parkura git (1–100)</span><div class="row2" style="margin-top:0"><input id="courseIn" type="number" min="1" max="100" style="width:90px"><button class="btn" id="btnCourseGo">Git</button></div></div>
         <p class="help">Yayına bağlanınca ekranın köşesinde hangi hediyenin ne işe yaradığı yazar. Hediye gelince hareketi önceliklidir: karakter hediyenin götürdüğü yere gider, sonra sen kaldığın yerden devam edersin.</p>
       </div>
@@ -775,9 +803,10 @@ const SAVE_KEY = 'tikir_kule_v1';   // (v2 ile aynı kayıt: sıralama / ayarlar
 const save = Object.assign({
   pid: '', name: '', totalWins: 0, daily: { day: '', wins: 0 },
   vol: 0.75, muted: false, auto: false, autoRate: 2, legend: true,
-  tt: { user: '', key: '', keyType: 'jwtKey', mode: 'tikfinity', port: '21213', auto: false }, fb: '', giftMap: null, course: 0
+  tt: { user: '', key: '', keyType: 'jwtKey', mode: 'tikfinity', port: '21213', auto: false }, fb: '', giftMap: null, course: 0, camZoom: 50
 }, store.get(SAVE_KEY, {}));
 save.tt = Object.assign({ user: '', key: '', keyType: 'jwtKey', mode: 'tikfinity', port: '21213', auto: false }, save.tt || {});
+save.camZoom = clamp(Number.isFinite(+save.camZoom) ? Math.round(+save.camZoom) : 50, 0, 100);   // kamera yakınlığı: 0 çok yakın · 50 normal · 100 uzak (her oyun bununla başlar)
 if (!save.pid) save.pid = 'p' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 save.auto = false;                                   // oto-tırmanış kaldırıldı (eski kayıtlarda açık kalmış olabilir)
 if (typeof save.legend !== 'boolean') save.legend = true;
@@ -1389,7 +1418,11 @@ function toScreen(x, y, z) {
 }
 
 /* ---------- kamera ---------- */
-const cam = { tx: 0, ty: 0, tz: 0, yaw: 0, yawT: 0, dist: 9.4, dc: 9.4, pitch: 0.47, shake: 0, ms: 0 };
+const cam = { tx: 0, ty: 0, tz: 0, yaw: 0, yawT: 0, dist: 9.4, dc: 9.4, pitch: 0.47, shake: 0, ms: 0, zoom: save.camZoom, fp: false, fpPitch: -0.12, fpPitchT: -0.12 };
+/* kamera yakınlığı: 0 = çok yakın · 50 = normal · 100 = uzak. Üçüncü şahıs: mesafe çarpanı; birinci şahıs: görüş açısı */
+const camMult = v => (v <= 50 ? lerp(0.45, 1, v / 50) : lerp(1, 2.0, (v - 50) / 50));
+const camFov = v => 45 + clamp(v, 0, 100) * 0.6;                       // birinci şahıs: dikey görüş açısı (derece), 50 → 75°
+const camFP = () => cam.fp && !G.script && (G.state === 'play' || G.state === 'countdown');
 function nearestIdx(P) {
   if (G.script) return clamp(Math.round(G.script.vi), 0, G.N);
   let best = 0, bd = 1e9; const pl = G.pl;
@@ -1467,15 +1500,24 @@ const R = {
     cam.tx += (P.x - cam.tx) * k; cam.tz += (P.z - cam.tz) * k; cam.ty += (P.y + 1.0 - cam.ty) * (1 - Math.exp(-dt * (G.script ? kf * 0.8 : 5)));
     cam.yaw += angDiff(cam.yaw, cam.yawT) * (1 - Math.exp(-dt * 8));
     const asp = W / H, portrait = asp < 0.9;
-    cam.dc += (cam.dist * (portrait ? 1.3 : 1) * (G.script && G.script.big ? 1.3 : 1) - cam.dc) * (1 - Math.exp(-dt * 4));
+    const zm = G.state === 'menu' ? 1 : camMult(cam.zoom), fp = camFP();
+    cam.dc += (cam.dist * zm * (portrait ? 1.3 : 1) * (G.script && G.script.big ? 1.3 : 1) - cam.dc) * (1 - Math.exp(-dt * 4));
     const dist = cam.dc, pit = cam.pitch;
     const sh = cam.shake > 0.01 ? cam.shake : 0; cam.shake *= 0.88;
-    const ex = cam.tx + Math.sin(cam.yaw) * Math.cos(pit) * dist + (Math.random() - .5) * sh * 0.5;
-    const ey = cam.ty + Math.sin(pit) * dist + (Math.random() - .5) * sh * 0.5, ez = cam.tz + Math.cos(cam.yaw) * Math.cos(pit) * dist;
-    EYE = [ex, ey, ez];
-    const look = [cam.tx - Math.sin(cam.yaw) * 3.6, cam.ty + 0.6, cam.tz - Math.cos(cam.yaw) * 3.6];
-    const fovy = (portrait ? 66 : 60) * Math.PI / 180;
-    VP = M4.mul(M4.persp(fovy, asp, 0.3, 260), M4.look(EYE, look, [0, 1, 0]));
+    let fovy = (portrait ? 66 : 60) * Math.PI / 180, near = 0.3, look;
+    if (fp) {                                                           // birinci şahıs: göz karakterin başında, bakış kamera yönünde
+      cam.fpPitch += (cam.fpPitchT - cam.fpPitch) * (1 - Math.exp(-dt * 14));
+      const fx = -Math.sin(cam.yaw), fz = -Math.cos(cam.yaw), cp = Math.cos(cam.fpPitch), sp = Math.sin(cam.fpPitch);
+      const ex = P.x + fx * 0.12 + (Math.random() - .5) * sh * 0.3, ey = P.y - P.sink + 0.95 * P.scale + (Math.random() - .5) * sh * 0.3, ez = P.z + fz * 0.12 + (Math.random() - .5) * sh * 0.3;
+      EYE = [ex, ey, ez]; look = [ex + fx * cp * 10, ey + sp * 10, ez + fz * cp * 10];
+      fovy = (camFov(cam.zoom) + (portrait ? 10 : 0)) * Math.PI / 180; near = 0.08;
+    } else {
+      const ex = cam.tx + Math.sin(cam.yaw) * Math.cos(pit) * dist + (Math.random() - .5) * sh * 0.5;
+      const ey = cam.ty + Math.sin(pit) * dist + (Math.random() - .5) * sh * 0.5, ez = cam.tz + Math.cos(cam.yaw) * Math.cos(pit) * dist;
+      EYE = [ex, ey, ez];
+      look = [cam.tx - Math.sin(cam.yaw) * 3.6, cam.ty + 0.6, cam.tz - Math.cos(cam.yaw) * 3.6];
+    }
+    VP = M4.mul(M4.persp(fovy, asp, near, 260), M4.look(EYE, look, [0, 1, 0]));
     cam.ms += (((G.state === 'menu' && portrait) ? 0.03 : 0) - cam.ms) * (1 - Math.exp(-dt * 4));      // menüde karakter, üstteki logo ile alttaki butonların arasında dursun
     if (Math.abs(cam.ms) > 0.001) VP = M4.mul(M4.T(0, cam.ms, 0), VP);
 
@@ -1512,7 +1554,7 @@ const R = {
 
     // karakter
     gl.useProgram(progM.p); commonU(progM); bindMesh(meshSph, true);
-    drawChar(P, t);
+    if (!fp) drawChar(P, t);                                                                     // birinci şahısta kendi karakterini görmezsin
     const ghosts = (typeof Race !== 'undefined' && Race.on && ROACH.ready) ? [...Race.ghosts.values()].filter(g => g.seen && Math.abs(g.c - G.cur) < 70) : [];
     for (const g of ghosts) drawGhost(g, dt);
     if (G.script && G.script.rk) drawRocket(G.script.rk, t);
@@ -1539,11 +1581,12 @@ const R = {
 
     // oyuncunun ekran konumu (efektler için)
     const hp = toScreen(P.x, P.y + 1.0, P.z), top = toScreen(P.x, P.y + 1.35 * P.scale + 0.5, P.z);
-    if (hp) { PS.x = hp.x; PS.y = hp.y; PS.s = Math.max(30, 90 / Math.max(0.3, hp.w) * 10); }
+    if (fp) { PS.x = W / 2; PS.y = H * 0.62; PS.s = 80; }
+    else if (hp) { PS.x = hp.x; PS.y = hp.y; PS.s = Math.max(30, 90 / Math.max(0.3, hp.w) * 10); }
 
     // 2B efekt katmanı
     g2.setTransform(DPR, 0, 0, DPR, 0, 0); g2.clearRect(0, 0, W, H);
-    if (G.state !== 'menu' && top && P.scale > 0.4) {
+    if (G.state !== 'menu' && top && P.scale > 0.4 && !fp) {
       const nm = playerName(); g2.font = `700 15px ${FONT}`; const tw = g2.measureText(nm).width + 18;
       g2.fillStyle = 'rgba(8,10,30,.72)'; g2.beginPath(); g2.roundRect(top.x - tw / 2, top.y - 12, tw, 24, 12); g2.fill();
       g2.fillStyle = '#fff'; g2.textAlign = 'center'; g2.textBaseline = 'middle'; g2.fillText(nm, top.x, top.y + 0.5);
@@ -1796,6 +1839,7 @@ function roachWant(P, dt) {
     return { clip: 'idle', t: G.t, loop: true, fade: 0.1 };
   }
   if (G.state === 'win' || G.state === 'transition' || G.state === 'rdone') return { clip: 'sing_01', t: G.t, loop: true, fade: 0.2 };
+  if (P.kickT > 0) return { clip: 'dive', t: 0.9 + (1 - P.kickT / KICK_T) * 0.6, loop: false, fade: 0.05 };                 // tekme: öne atılan duruş
   if (!P.ground) return P.vy < -15 ? { clip: 'fall', t: 0.2 + (-P.vy - 15) * 0.02, loop: false, fade: 0.15 } : { clip: 'jump', t: 0.8 + clamp(-P.vy * 0.012, -0.12, 0.2), loop: false, fade: 0.1 };
   if (sp > 0.6) { ROACH.runT = (ROACH.runT || 0) + dt * (1.5 + 2.2 * clamp(sp / SPEED, 0, 1)); return { clip: 'run', t: ROACH.runT, loop: true, fade: 0.12 }; }
   return { clip: 'idle', t: G.t, loop: true, fade: 0.2 };
@@ -1822,6 +1866,7 @@ function drawRoach(P, dt) {
 /* ---------- odadaki diğer oyuncular ("hayaletler": konumları sunucudan gelir, fizikleri yok) ---------- */
 const GHOST_RGB = ['#ffd54a', '#5cc8ff', '#ff7eb6', '#a98aff', '#6be79c', '#ff9a5c', '#ff6a6a', '#4dd2c4', '#c8e06a', '#d99cff'].map(hexRgb);
 function ghostWant(g, dt) {
+  if (g.kick > 0) return { clip: 'dive', t: 0.9 + (1 - g.kick / KICK_T) * 0.6, loop: false, fade: 0.05 };
   if (g.fin) return { clip: 'sing_01', t: G.t, loop: true, fade: 0.2 };
   if (g.air) return g.vy < -15 ? { clip: 'fall', t: 0.2, loop: false, fade: 0.15 } : { clip: 'jump', t: 0.8 + clamp(-g.vy * 0.012, -0.12, 0.2), loop: false, fade: 0.1 };
   if (g.sp > 0.6) { g.runT = (g.runT || 0) + dt * (1.5 + 2.2 * clamp(g.sp / SPEED, 0, 1.2)); return { clip: 'run', t: g.runT, loop: true, fade: 0.12 }; }
@@ -1936,6 +1981,7 @@ function drawAvatars() {
 /* ---- 40-game.js ---- */
 /* ===== Oyun mantığı (3B): yürü / zıpla fizik, tek tek basılan tuşlar, hareketli platform ve engeller, hediye uçuşları (roket / kaydırak), win ===== */
 const SPEED = 6.8, JUMPV = 9.2, GRAV = 27, SPRINGV = 18, STEP = 0.32, PR = 0.34, PH = 1.2;
+const BUMP_D = 0.78, BUMP_DY = 1.0, KICK_R = 1.9, KICK_CD = 1.0, KICK_T = 0.4;           // oda: oyuncu çarpışması (iki gövde arası mesafe) ve tekme (menzil, bekleme, animasyon süresi)
 const G = {
   state: 'menu',                      // menu | play | countdown | win | transition | rdone (oda yarışı: bitirdin, diğerlerini bekle)
   rwait: 0,                           // oda yarışı geri sayımı (sn): süre dolana kadar herkes yerinde bekler
@@ -1943,9 +1989,9 @@ const G = {
   t: 0, cur: 0, script: null, queue: [], later: [],
   cd: 0, cdShown: 0, winAt: 0, fade: 0, fadeDir: 0,
   squash: 0, frameNo: 0, maxCur: 0, progT: 0, demoT: 0, sessionWins: 0, mood: 0, forceBot: false, falls: 0, hits: 0, lock: 0, marks: [],
-  P: { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, ground: true, stand: 0, coyote: 0, jbuf: 0, walkD: 0, runT: 0, scale: 1, key: null, sink: 0, inv: 0, stun: 0, pitch: 0 }
+  P: { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, ground: true, stand: 0, coyote: 0, jbuf: 0, walkD: 0, runT: 0, scale: 1, key: null, sink: 0, inv: 0, stun: 0, pitch: 0, kickT: 0, kickCd: 0, kinv: 0, bumpCd: 0 }
 };
-const input = { l: 0, r: 0, u: 0, d: 0, jump: false, hit: false, sx: 0, sy: 0, camL: 0, camR: 0 };
+const input = { l: 0, r: 0, u: 0, d: 0, jump: false, hit: false, sx: 0, sy: 0, camL: 0, camR: 0, kickReq: false };
 const pitchFor = i => 0.82 + ((i * 5) % 11) / 20;
 const keyPitch = lab => 0.8 + ((String(lab).charCodeAt(0) * 7 + String(lab).length * 3) % 12) / 24;
 const silent = () => G.state === 'menu';
@@ -2006,6 +2052,56 @@ function checkObstacles() {
   }
 }
 
+/* ---------- oda: oyuncular birbirinin içinden geçemez + tekme ----------
+   Her istemci kendi karakterini yönetir; diğer oyuncular ("hayaletler") sunucudan gelen konumlardır.
+   Çarpışma: kendi karakterini hayaletlerin içinden çıkarır, onlara doğru hızını keser (iki taraf da aynısını yapar → iki oyuncu birbirini geçemez).
+   Tekme: tekme atan, konum mesajındaki sayaçla bunu duyurur; önünde yakında duran oyuncunun kendi istemcisi geri savrulmayı uygular. */
+const roomLive = () => Race.on && Race.started && G.rwait <= 0 && G.state === 'play' && !G.script;
+function ghostBump(dt) {
+  const P = G.P; if (!roomLive() || P.scale < 0.9) return;
+  for (const g of Race.ghosts.values()) {
+    if (!g.seen || g.fin || Math.abs(g.ty - P.y) >= BUMP_DY) continue;
+    let dx = P.x - g.tx, dz = P.z - g.tz, d = Math.hypot(dx, dz);                            // ekranda süzülen hayalete değil, sunucudan gelen son gerçek konuma çarparız (gecikme daha az)
+    if (d >= BUMP_D) continue;
+    if (d < 0.02) { dx = Race.slot > g.slot ? 1 : -1; dz = 0; d = 1; }                    // üst üste doğduysanız: yuvası büyük olan bir yana, küçük olan öbür yana
+    const nx = dx / d, nz = dz / d, over = BUMP_D - d, vin = -(P.vx * nx + P.vz * nz);        // vin > 0: ona doğru gidiyorsun
+    if (vin > 0) { P.vx += nx * vin; P.vz += nz * vin; }
+    const st = Math.min(over, 0.03 + 12 * dt);                                              // saniyede en çok ~12 birim dışarı itilir (kare hızından bağımsız)
+    moveAxis('x', nx * st); moveAxis('z', nz * st);
+    if (vin > 4.5 && P.bumpCd <= 0) {                                                       // hızla çarptın: küçük çarpma efekti
+      P.bumpCd = 0.45; G.squash = Math.max(G.squash, 0.5);
+      if (!silent()) { Snd.click(0.6, 0.7); R.shake(0.25); R.puffAt(P.x - nx * 0.4, P.y + 0.5, P.z - nz * 0.4, 1); }
+    }
+  }
+}
+/* tekme menzilindeki en yakın oyuncu (yoksa null); tekme düğmesi buna göre görünür */
+function kickNear() {
+  if (!roomLive()) return null;
+  const P = G.P; let best = null, bd = 1e9;
+  for (const g of Race.ghosts.values()) {
+    if (!g.seen || g.fin || Math.abs(g.ty - P.y) > 1.1) continue;
+    const d = Math.hypot(g.tx - P.x, g.tz - P.z); if (d < KICK_R && d < bd) { bd = d; best = g; }
+  }
+  return best;
+}
+function doKick() {
+  const P = G.P; if (P.kickCd > 0 || P.stun > 0) return false;
+  const t = kickNear(); if (!t) return false;
+  P.yaw = Math.atan2(t.tx - P.x, -(t.tz - P.z));                                               // hedefe dön
+  P.kickT = KICK_T; P.kickCd = KICK_CD; G.mood = 0; G.squash = 0.4;
+  Race.kickSeq = (Race.kickSeq + 1) & 7; Race.sendNow();
+  const dx = t.tx - P.x, dz = t.tz - P.z, dl = Math.hypot(dx, dz) || 1;
+  t.kvx = dx / dl * 7; t.kvz = dz / dl * 7; t.kick = KICK_T;                                 // karşıdakini ekranında hemen it (gerçek konum biraz sonra gelir)
+  if (!silent()) { Snd.gift('whoosh'); after(0.12, () => { Snd.gift('bonk'); R.shake(0.35); R.burstHere(['#ffd24d', '#ffffff'], 8); R.floatHere('TEKME!', '#ffb84d'); }); }
+  return true;
+}
+/* sana tekme atıldı */
+function kicked(nx, nz, who) {
+  const P = G.P; if (!roomLive() || P.kinv > 0) return;
+  P.vx = nx * 10.5; P.vz = nz * 10.5; P.vy = Math.max(P.vy, 5.5); P.ground = false; P.stun = 0.45; P.kinv = 1.0; G.mood = 1; G.squash = 0.6;
+  if (!silent()) { Snd.gift('bonk'); R.floatHere((who ? who + ' ' : '') + 'tekme attı!', '#ff9a4d'); R.shake(0.55); R.flash('255,150,60', .12); R.burstHere(['#ffb36b', '#ffffff'], 10); }
+}
+
 /* ---------- tek tek basılan tuşlar ---------- */
 function keyOf(p, x, z) {
   let best = null, bd = 1e9;
@@ -2037,7 +2133,7 @@ function entryOf(i, o) { const p = G.pl[i]; o.x = p.x + p.ex; o.y = p.y - p.fall
 function placeOn(i) {
   const P = G.P, p = G.pl[i]; revive(p);
   entryOf(i, tmpB);
-  P.x = tmpB.x; P.y = tmpB.y; P.z = tmpB.z; P.vx = P.vy = P.vz = 0; P.ground = true; P.stand = i; P.coyote = 0.12; P.jbuf = 0; P.scale = 1; P.yaw = 0; P.pitch = 0; P.stun = 0; P.inv = i === 0 ? 0 : 1.2; P.key = null;
+  P.x = tmpB.x; P.y = tmpB.y; P.z = tmpB.z; P.vx = P.vy = P.vz = 0; P.ground = true; P.stand = i; P.coyote = 0.12; P.jbuf = 0; P.scale = 1; P.yaw = 0; P.pitch = 0; P.stun = 0; P.inv = i === 0 ? 0 : 1.2; P.key = null; P.kickT = 0; P.kickCd = 0;
   G.cur = i;
 }
 function loadCourse(ci, seed, len) {
@@ -2465,13 +2561,18 @@ function update(dt) {
   if (G.rwait > 0) { G.rwait = Race.goAt ? (Race.goAt - performance.now()) / 1000 : G.rwait - dt; if (G.rwait > 0) G.t = 0; else { G.t = Math.min(0.5, -G.rwait); G.rwait = 0; Race.goNow(); } } else G.t += dt;   // geri sayımda hareketli tuşlar 0. anda bekler: herkeste aynı başlar
   G.frameNo++;
   // kamera döndürme (Q / E)
-  if (input.camL || input.camR) cam.yawT = clamp(cam.yawT + (input.camR - input.camL) * dt * 1.8, -1.5, 1.5);
+  if (input.camL || input.camR) { const yw = cam.yawT + (input.camR - input.camL) * dt * 1.8; cam.yawT = cam.fp ? yw : clamp(yw, -1.5, 1.5); }          // birinci şahısta her yöne dönülebilir
   updateMovers();
 
   // fizik / uçuş
   const P = G.P;
   if (P.inv > 0) P.inv -= dt;
   if (P.stun > 0) P.stun -= dt;
+  if (P.kickT > 0) P.kickT -= dt;
+  if (P.kickCd > 0) P.kickCd -= dt;
+  if (P.kinv > 0) P.kinv -= dt;
+  if (P.bumpCd > 0) P.bumpCd -= dt;
+  if (input.kickReq) { input.kickReq = false; doKick(); }
   if (G.script) { input.hit = false; updateScript(dt); }
   else {
     const sp0 = G.pl[P.stand];
@@ -2483,6 +2584,7 @@ function update(dt) {
     const n = Math.max(1, Math.ceil(dt / 0.0085)), h = dt / n;
     const px = P.x, pz = P.z;
     for (let i = 0; i < n; i++) physStep(h, mv);
+    ghostBump(dt);
     const spd = Math.hypot(P.x - px, P.z - pz) / dt;
     if (spd > 0.6 && (mv.x || mv.z)) { const ty = Math.atan2(mv.x, -mv.z); P.yaw += angDiff(P.yaw, ty) * Math.min(1, dt * 14); }
     P.runT += dt * clamp(spd / SPEED, 0, 1.2);
@@ -2857,6 +2959,8 @@ const UI = {
   course(def, idx) { const lap = Math.floor(idx / COURSE_COUNT); $('#courseName').textContent = def.emoji + '  PARKUR ' + (idx % COURSE_COUNT + 1) + '/' + COURSE_COUNT + (lap ? ' · ' + (lap + 1) + '. tur' : '') + ' · ' + def.name; this._last.pos = -1; },
   tick() {
     const gs = !!G.script && G.state !== 'menu'; if (this._last.gs !== gs) { this._last.gs = gs; $('#giftTag').classList.toggle('show', gs); }
+    const kn = G.state === 'play' ? (kickNear() ? (G.P.kickCd > 0 || G.P.stun > 0 ? 2 : 1) : 0) : 0;        // yanında biri varken TEKME düğmesi görünür
+    if (this._last.kn !== kn) { this._last.kn = kn; const kb = $('#btnKick'); kb.classList.toggle('show', kn > 0); kb.classList.toggle('cd', kn === 2); }
     if (G.state === 'menu') return;
     if (this._last.pos !== G.cur) {
       this._last.pos = G.cur; const q = G.cur / G.N;
@@ -2968,14 +3072,14 @@ function startGame() {
   persist(); LB.registerPlay();
   $('#menu').classList.add('hidden'); $('#hud').classList.remove('hidden');
   G.sessionWins = 0; G.forceBot = false;
-  loadCourse(save.course || 0);
+  loadCourse(save.course || 0); camReset();
   G.state = 'play'; G.fade = 0; G.fadeDir = 0;
   UI.setWins(false); UI.countdown(false); UI.hideWin(); UI.ttStatus();
   UI.banner(G.course.def.emoji + ' ' + G.course.def.name, 'Parkur ' + (G.ci % COURSE_COUNT + 1) + ' · Hazır mısın? Yön tuşlarına bas!', 2400);
   const h = $('#keyHint'); h.style.opacity = 1; setTimeout(() => { h.style.opacity = 0; }, 9000);
 }
 function toMenu() {
-  UI.countdown(false); UI.hideWin(); G.queue.length = 0; G.state = 'menu'; G.fade = 0; G.fadeDir = 0; G.rwait = 0; if (Race.on) Race.cleanup();
+  UI.countdown(false); UI.hideWin(); G.queue.length = 0; camReset(); G.state = 'menu'; G.fade = 0; G.fadeDir = 0; G.rwait = 0; if (Race.on) Race.cleanup();
   $('#hud').classList.add('hidden'); $('#menu').classList.remove('hidden'); loadCourse(save.course || 0); refreshCourseLabel(); refreshLB(); UI.setWins(false);
 }
 
@@ -3035,6 +3139,34 @@ function openSettings(panel) {
   $('#ttLock').textContent = TT.unlocked() ? '' : '🔒 TikTok yayın bağlantısı aylık abonelikle açılır.';
 }
 function showPanel(id) { $$('.stab').forEach(b => b.classList.toggle('on', b.dataset.p === id)); ['pGen', 'pTT', 'pGift', 'pLb', 'pTest'].forEach(p => $('#' + p).classList.toggle('hidden', p !== id)); }
+/* ---------- kamera: yakınlık (ayardaki değerle başlar, oyun içinde geçici değişir) + 1. şahıs ---------- */
+const zoomWord = v => v <= 15 ? 'çok yakın' : v <= 40 ? 'yakın' : v <= 60 ? 'normal' : v <= 85 ? 'uzak' : 'çok uzak';
+function paintZoom() {
+  const z = clamp(cam.zoom, 0, 100); $('#zKnob').style.top = z + '%'; $('#zTrack').setAttribute('aria-valuenow', String(z));
+  const fp = $('#btnFP'); fp.classList.toggle('on', cam.fp); fp.setAttribute('aria-pressed', cam.fp ? 'true' : 'false');
+}
+function setZoom(v) { cam.zoom = clamp(Math.round(v), 0, 100); paintZoom(); }        // yalnızca bu oyun için; ayardaki varsayılana dokunmaz
+function camReset() { cam.zoom = save.camZoom; cam.fp = false; cam.fpPitch = cam.fpPitchT = -0.12; paintZoom(); }       // her yeni oyun ayardaki yakınlıkla başlar
+function toggleFP(on) {
+  const was = cam.fp; cam.fp = on == null ? !cam.fp : !!on;
+  if (was && !cam.fp) cam.yawT = clamp(Math.atan2(Math.sin(cam.yawT), Math.cos(cam.yawT)), -1.5, 1.5);       // 3. şahsa dönerken kamera yönünü sınır içine al
+  paintZoom();
+}
+function initCamUI() {
+  const zin = $('#camZIn'), lab = $('#camZVal'), showZ = () => { lab.textContent = '· ' + zoomWord(save.camZoom); };
+  zin.value = save.camZoom; showZ();
+  zin.oninput = () => { save.camZoom = clamp(parseInt(zin.value, 10) || 0, 0, 100); persist(); showZ(); if (G.state !== 'menu') setZoom(save.camZoom); };
+  const tr = $('#zTrack'); let zid = null;
+  const fromY = e => { const r = tr.getBoundingClientRect(); setZoom((e.clientY - r.top) / Math.max(1, r.height) * 100); };
+  tr.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); Snd.init(); zid = e.pointerId; try { tr.setPointerCapture(zid); } catch (x) { /* yok say */ } fromY(e); });
+  tr.addEventListener('pointermove', e => { if (zid === e.pointerId) fromY(e); });
+  const end = e => { if (zid === e.pointerId) zid = null; };
+  tr.addEventListener('pointerup', end); tr.addEventListener('pointercancel', end);
+  $('#zIn').onclick = () => setZoom(cam.zoom - 10); $('#zOut').onclick = () => setZoom(cam.zoom + 10);
+  $('#btnFP').onclick = () => toggleFP();
+  const kb = $('#btnKick'); kb.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); Snd.init(); input.kickReq = true; });
+  paintZoom();
+}
 function initSettings() {
   $$('.stab').forEach(b => b.onclick = () => showPanel(b.dataset.p));
   $('#btnSetClose').onclick = () => $('#settings').classList.add('hidden');
@@ -3062,7 +3194,7 @@ function initSettings() {
   $('#btnFbSave').onclick = () => { save.fb = $('#fbIn').value.trim(); persist(); LB.registerPlay().then(refreshLB); };
   $('#btnGAdd').onclick = () => { save.giftMap.push({ emoji: '🎁', label: 'Yeni', names: [], action: 'step', n: 1 }); persist(); renderGiftRows(); renderGiftLegend(); renderTestGrid(); };
   $('#btnGReset').onclick = () => { save.giftMap = JSON.parse(JSON.stringify(DEFAULT_GIFTS)); persist(); renderGiftRows(); renderGiftLegend(); renderTestGrid(); };
-  renderGiftRows(); renderGiftLegend(); renderTestGrid();
+  renderGiftRows(); renderGiftLegend(); renderTestGrid(); initCamUI();
 }
 
 /* ---------- giriş: klavye (ok / WASD / SPACE / Q E), fare sürükle = kamera, dokunmatik joystick + ZIPLA ---------- */
@@ -3080,6 +3212,10 @@ function initInput() {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (MAP[e.code]) { e.preventDefault(); input[MAP[e.code]] = 1; Snd.init(); }
     else if (e.code === 'Space') { e.preventDefault(); Snd.init(); if (!e.repeat) input.hit = true; input.jump = true; }
+    else if (e.code === 'KeyF' || e.code === 'KeyX') { if (!e.repeat) input.kickReq = true; }                                   // tekme
+    else if (e.code === 'KeyV') { if (!e.repeat) toggleFP(); }                                                                  // 1. şahıs
+    else if (e.code === 'Equal' || e.code === 'NumpadAdd') setZoom(cam.zoom - 6);                                               // yakınlaştır
+    else if (e.code === 'Minus' || e.code === 'NumpadSubtract') setZoom(cam.zoom + 6);                                          // uzaklaştır
   });
   window.addEventListener('keyup', e => {
     if (MAP[e.code]) input[MAP[e.code]] = 0;
@@ -3094,7 +3230,7 @@ function initInput() {
     cv.setPointerCapture(e.pointerId);
     if (e.pointerType === 'touch' && e.clientX < innerWidth * 0.5 && !stick) {
       stick = { id: e.pointerId, x: e.clientX, y: e.clientY }; base.style.left = e.clientX + 'px'; base.style.top = e.clientY + 'px'; base.style.display = 'block'; knob.style.transform = '';
-    } else if (!drag) drag = { id: e.pointerId, x: e.clientX };
+    } else if (!drag) drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
   });
   cv.addEventListener('pointermove', e => {
     if (stick && e.pointerId === stick.id) {
@@ -3103,7 +3239,10 @@ function initInput() {
       knob.style.transform = `translate(${dx}px,${dy}px)`;
       const k = Math.hypot(dx, dy) / R0; input.sx = Math.abs(dx) < 8 ? 0 : dx / R0 * (k > 0.25 ? 1.25 : 0); input.sy = Math.abs(dy) < 8 && Math.abs(dx) < 8 ? 0 : -dy / R0 * (k > 0.25 ? 1.25 : 0);
       if (k <= 0.25) { input.sx = 0; input.sy = 0; }
-    } else if (drag && e.pointerId === drag.id) { cam.yawT = clamp(cam.yawT - (e.clientX - drag.x) * 0.008, -1.5, 1.5); drag.x = e.clientX; }
+    } else if (drag && e.pointerId === drag.id) {
+      const yw = cam.yawT - (e.clientX - drag.x) * 0.008; cam.yawT = cam.fp ? yw : clamp(yw, -1.5, 1.5); drag.x = e.clientX;          // 1. şahıs: her yöne dön + yukarı/aşağı bak
+      if (cam.fp) { cam.fpPitchT = clamp(cam.fpPitchT - (e.clientY - drag.y) * 0.006, -0.85, 0.45); } drag.y = e.clientY;
+    }
   });
   const up = e => {
     if (stick && e.pointerId === stick.id) { stick = null; input.sx = input.sy = 0; base.style.display = 'none'; }
@@ -3111,6 +3250,7 @@ function initInput() {
   };
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
   cv.addEventListener('contextmenu', e => e.preventDefault());
+  cv.addEventListener('wheel', e => { if (G.state === 'menu') return; e.preventDefault(); setZoom(cam.zoom + Math.sign(e.deltaY) * 6); }, { passive: false });      // fare tekerleği = yakınlaş / uzaklaş
   const bj = $('#btnJump');
   bj.addEventListener('pointerdown', e => { e.preventDefault(); Snd.init(); input.hit = true; input.jump = true; });
   bj.addEventListener('pointerup', () => { input.jump = false; }); bj.addEventListener('pointerleave', () => { input.jump = false; });
@@ -3553,7 +3693,7 @@ function renderRes(ol, rows, N) {
  *  Race: oda yarışı (hayaletler, konum gönderme, sıralama tahtası, sonuçlar)
  * ============================================================ */
 const Race = {
-  on: false, over: false, goAt: 0, slot: 0, ghosts: new Map(), fins: {}, myRank: 0, sendT: 0, boardT: 0, cdShown: -1, started: false, exitT: 0, dots: new Map(), sig: '', N: 0,
+  on: false, over: false, goAt: 0, slot: 0, ghosts: new Map(), fins: {}, myRank: 0, sendT: 0, boardT: 0, cdShown: -1, started: false, exitT: 0, dots: new Map(), sig: '', N: 0, kickSeq: 0,
   names() { const o = {}; if (NET.room) NET.room.players.forEach(p => { o[p.slot] = p.name; }); return o; },
   roster() {                                                  // oda listesi değişti: hayalet adları, gidenleri sil
     if (!this.on || !NET.room) return; const nm = this.names();
@@ -3562,7 +3702,7 @@ const Race = {
   go(m) {
     if (m.rejoin && this.on && !this.over) return;            // zaten yarıştayız (bağlantı geri geldi)
     if (!NET.room) return;
-    this.on = true; this.over = false; this.myRank = 0; this.fins = {}; this.ghosts.clear(); this.sendT = 0; this.boardT = 0; this.cdShown = -1; this.exitT = 0; this.sig = '';
+    this.on = true; this.over = false; this.myRank = 0; this.fins = {}; this.ghosts.clear(); this.sendT = 0; this.boardT = 0; this.cdShown = -1; this.exitT = 0; this.sig = ''; this.kickSeq = 0;
     NET.lastRes = null; this.N = 0;
     document.body.classList.add('inroom'); $('#rres').classList.add('hidden'); UI.hideWin(); $('#rcd').className = '';
     closeSheets(); $('#settings').classList.add('hidden'); $('#gate').classList.add('hidden');
@@ -3576,7 +3716,7 @@ const Race = {
     if (m.rejoin) { G.t = (m.ms | 0) / 1000; G.rwait = 0; this.goAt = 0; this.started = true; } else { G.t = 0; G.rwait = Math.max(0.05, (m.in | 0) / 1000); this.goAt = performance.now() + G.rwait * 1000; this.started = false; }
     UI.setWins(false); UI.countdown(false); UI.ttStatus();
     UI.banner(G.course.def.emoji + ' ' + G.course.def.name, 'Parkur ' + (G.ci % COURSE_COUNT + 1) + ' · oda ' + NET.room.id, 2200);
-    this.buildDots(); this.board(); R.snapCamera();
+    this.buildDots(); this.board(); R.snapCamera(); if (typeof camReset === 'function') camReset();
     const h = $('#keyHint'); h.style.opacity = 1; setTimeout(() => { h.style.opacity = 0; }, 7000);
   },
   goNow() {
@@ -3588,10 +3728,21 @@ const Race = {
     for (const r of rows) {
       const slot = r[0]; if (slot === this.slot) continue;
       let g = this.ghosts.get(slot);
-      if (!g) { g = { slot, x: r[1], y: r[2], z: r[3], yaw: r[4], tx: r[1], ty: r[2], tz: r[3], tyaw: r[4], c: 0, sp: 0, vy: 0, air: false, fin: false, name: nm[slot] || '', st: null, seen: true, runT: 0 }; this.ghosts.set(slot, g); }
+      if (!g) { g = { slot, x: r[1], y: r[2], z: r[3], yaw: r[4], tx: r[1], ty: r[2], tz: r[3], tyaw: r[4], c: 0, sp: 0, vy: 0, air: false, fin: false, name: nm[slot] || '', st: null, seen: true, runT: 0, ks: ((r[6] | 0) >> 2) & 7, kick: 0, kvx: 0, kvz: 0 }; this.ghosts.set(slot, g); }
       g.tx = r[1]; g.ty = r[2]; g.tz = r[3]; g.tyaw = r[4]; g.c = r[5] | 0; g.air = !!((r[6] | 0) & 1); g.fin = !!r[7]; if (!g.name) g.name = nm[slot] || '';
+      const ks = ((r[6] | 0) >> 2) & 7; if (ks !== g.ks) { g.ks = ks; this.theyKick(g); }          // tekme sayacı değişti = tekme attı
     }
   },
+  theyKick(g) {                                                 // başkası tekme attı: ekranında vuruş pozu; menzildeysek ve yüzü bize dönükse biz savrulur
+    g.kick = KICK_T; g.yaw = g.tyaw; if (!roomLive()) return;
+    const P = G.P, dx = P.x - g.tx, dz = P.z - g.tz, d = Math.hypot(dx, dz);
+    if (d > KICK_R + 0.6 || Math.abs(P.y - g.ty) > 1.4) return;
+    const fx = Math.sin(g.tyaw), fz = -Math.cos(g.tyaw);
+    if (d > 0.05 && (dx * fx + dz * fz) / d < 0.3) return;
+    kicked(d > 0.05 ? dx / d : fx, d > 0.05 ? dz / d : fz, g.name);
+  },
+  sendNow() { if (!this.on || !NET.open) return; this.sendT = 0; NET.send(this.pkt()); },
+  pkt() { const P = G.P; return { t: 'p', x: +P.x.toFixed(2), y: +P.y.toFixed(2), z: +P.z.toFixed(2), w: +P.yaw.toFixed(2), c: G.cur, f: (P.ground ? 0 : 1) | (P.stun > 0 ? 2 : 0) | (this.kickSeq << 2) }; },
   step(dt) {
     if (G.rwait > 0) {                                                       // 3 · 2 · 1
       const n = Math.ceil(G.rwait);
@@ -3602,12 +3753,13 @@ const Race = {
       if (Math.hypot(g.tx - g.x, g.tz - g.z) > 8 || Math.abs(g.ty - g.y) > 8) { g.x = g.tx; g.y = g.ty; g.z = g.tz; }
       else { g.x += (g.tx - g.x) * k; g.y += (g.ty - g.y) * k; g.z += (g.tz - g.z) * k; }
       g.yaw += angDiff(g.yaw, g.tyaw) * k;
+      if (g.kick > 0) g.kick -= dt;
+      if (g.kvx || g.kvz) { g.x += g.kvx * dt; g.z += g.kvz * dt; g.tx += g.kvx * dt; g.tz += g.kvz * dt; const dk = Math.exp(-dt * 8); g.kvx *= dk; g.kvz *= dk; if (Math.abs(g.kvx) + Math.abs(g.kvz) < 0.05) g.kvx = g.kvz = 0; }   // tekmeyi atan kendi ekranında karşıdakini hemen itmiş görür
       const a = Math.min(1, dt * 10); g.sp += (Math.hypot(g.x - ox, g.z - oz) / dt - g.sp) * a; g.vy += ((g.y - oy) / dt - g.vy) * a;
     }
     this.sendT += dt;
     if (this.sendT >= 0.1 && NET.open) {
-      this.sendT = 0; const P = G.P;
-      NET.send({ t: 'p', x: +P.x.toFixed(2), y: +P.y.toFixed(2), z: +P.z.toFixed(2), w: +P.yaw.toFixed(2), c: G.cur, f: (P.ground ? 0 : 1) | (P.stun > 0 ? 2 : 0) });
+      this.sendT = 0; NET.send(this.pkt());
     }
     this.boardT += dt; if (this.boardT > 0.25) { this.boardT = 0; this.board(); }
   },
@@ -3967,7 +4119,7 @@ function frame(ts) {
 requestAnimationFrame(frame);
 
 /* test ve iOS/PC sarmalayıcı için küçük dış arayüz */
-window.TIKIR = { G, save, LB, TT, UI, onGift, startGame, toMenu, update, loadCourse, winRun, COURSES, buildCourse, input, cam, R, ROACH, obsHit, platAt, simRun, simTable, planMove, planDirs, botMove, GLOK: () => GLOK, NET, Gate, Race, Friends, checkName, Voice };
+window.TIKIR = { G, save, LB, TT, UI, onGift, startGame, toMenu, update, loadCourse, winRun, COURSES, buildCourse, input, cam, R, ROACH, obsHit, platAt, simRun, simTable, planMove, planDirs, botMove, GLOK: () => GLOK, setZoom, camReset, toggleFP, doKick, kickNear, ghostBump, camMult, kicked, KICK_R, BUMP_D, NET, Gate, Race, Friends, checkName, Voice };
 
 </script>
 </body>
