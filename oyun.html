@@ -3609,6 +3609,12 @@ const Voice = {
     return 'Mikrofon kullanılamıyor';
   },
   native(on) { try { if (window.TikirNative && window.TikirNative.voice) window.TikirNative.voice(!!on); } catch (e) { /* uygulama dışı */ } },
+  // iPhone uygulamasında mikrofon iznini önce uygulamanın kendisi ister; sonucu bekleriz ('granted' | 'denied' | 'unknown'). Tarayıcıda yoktur.
+  askNative() {
+    const N = window.TikirNative;
+    if (!N || !N.askMic) return Promise.resolve('none');
+    return Promise.race([N.askMic(), new Promise(r => setTimeout(() => r('unknown'), 120e3))]).catch(() => 'unknown');
+  },
 
   /* ---- STUN / TURN ---- */
   iceReady() {
@@ -3736,9 +3742,18 @@ const Voice = {
       if (this.mic) { this.micOff(true); return; }
       if (!NET.room) { toast('Önce bir odaya gir'); return; }
       if (!this.ok()) { toast(this.why()); return; }
-      const s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+      const perm = await this.askNative();
+      if (perm === 'denied') { toast('Mikrofon izni kapalı (Ayarlar > Tıkır Kule > Mikrofon)'); return; }
+      this.native(true);                                                           // ses oturumu mikrofonlu hâle gelsin (iPhone)
+      const want = { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false };
+      let s;
+      try { s = await navigator.mediaDevices.getUserMedia(want); }
+      catch (e1) {
+        if (!(e1 && e1.name === 'NotAllowedError' && perm === 'granted')) throw e1;   // izin zaten verilmişse bir kez daha dene
+        await new Promise(r => setTimeout(r, 600));
+        s = await navigator.mediaDevices.getUserMedia(want);
+      }
       if (!NET.room) { s.getTracks().forEach(t => t.stop()); return; }                // izin verilirken odadan çıkılmış
-      this.native(true);
       this.stream = s; this.track = s.getAudioTracks()[0]; this.mic = true;
       this.track.onended = () => { if (this.mic) this.micOff(true); };
       try { const ctx = this.audioCtx(); if (ctx) { this.meAn = ctx.createMediaStreamSource(s); this.meAn.an = ctx.createAnalyser(); this.meAn.an.fftSize = 256; this.meAn.connect(this.meAn.an); } } catch (x) { this.meAn = null; }
@@ -3746,7 +3761,9 @@ const Voice = {
       NET.send({ t: 'vc', on: true });
       this.sync(); toast('🎤 Mikrofon açık');
     } catch (e) {
-      const n = e && e.name; toast(n === 'NotAllowedError' || n === 'SecurityError' ? 'Mikrofon izni verilmedi (Ayarlar > Tıkır Kule > Mikrofon)' : n === 'NotFoundError' ? 'Mikrofon bulunamadı' : 'Mikrofon açılamadı');
+      if (!this.mic) this.native(false);
+      const n = e && e.name, tag = ' [' + (n || 'hata') + (window.isSecureContext === false ? ', güvensiz' : '') + ']';
+      toast(n === 'NotAllowedError' || n === 'SecurityError' ? 'Mikrofon izni verilmedi (Ayarlar > Tıkır Kule > Mikrofon)' + tag : n === 'NotFoundError' ? 'Mikrofon bulunamadı' + tag : 'Mikrofon açılamadı' + tag);
     } finally { this.busy = false; this.ui(); }
   },
   micOff(notify) {
