@@ -1,0 +1,31 @@
+{
+  "name": "tikir-kule-pc",
+  "productName": "TikirKule",
+  "version": "1.0.3",
+  "description": "Tıkır Kule — PC (Windows) uygulaması",
+  "author": "ibolora",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win portable --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.0.0"
+  },
+  "build": {
+    "appId": "com.tikirkule.pc",
+    "productName": "TikirKule",
+    "directories": { "output": "release" },
+    "files": ["main.js", "app/**/*", "build/icon.png"],
+    "asar": true,
+    "win": {
+      "target": [{ "target": "portable", "arch": ["x64"] }],
+      "icon": "build/icon.png",
+      "artifactName": "TikirKule-PC.${ext}"
+    },
+    "portable": { "artifactName": "TikirKule-PC.${ext}" }
+  }
+}
