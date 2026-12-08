@@ -1,0 +1,43 @@
+name: Tikir Kule PC (Windows)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Bagimliliklari kur
+        working-directory: desktop
+        run: npm install --no-audit --no-fund
+
+      - name: Windows exe olustur
+        working-directory: desktop
+        run: npx electron-builder --win portable --x64 --publish never
+
+      - name: Cikti
+        shell: bash
+        run: ls -la desktop/release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TikirKule-PC
+          path: desktop/release/TikirKule-PC.exe
+
+      - name: Surum olarak yayinla (indirme baglantisi)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release delete pc-latest --yes --cleanup-tag || true
+          gh release create pc-latest desktop/release/TikirKule-PC.exe --target "${{ github.sha }}" --title "Tikir Kule PC (Windows)" --notes "Windows icin tek dosyalik uygulama. Indirip cift tikla; kurulum gerekmez."
