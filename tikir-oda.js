@@ -12,6 +12,8 @@
  *   GET  /oda/1234                        -> { ok, id, host, n, max, lock, st, course }   | 404
  *   POST /oda {pid,tok,pass?,max?,pub?,course?} -> { ok, id }
  *   GET  /ws/1234  (WebSocket)            -> ilk mesaj {t:'join',pid,tok,pass?}
+ *   GET  /turn                            -> { ice:[...] }  sesli sohbet için STUN / TURN sunucuları
+ *   WebSocket: {t:'sig',to,d} sesli sohbet sinyali (aynı odadaki oyuncuya aktarılır), {t:'vc',on} mikrofon durumu
  *
  * Kurulum: bu depo Cloudflare'e bağlıdır (Workers Builds); wrangler.jsonc Durable Object sınıflarını ve göçü (migration) tanımlar.
  */
@@ -225,7 +227,7 @@ export class Room extends DurableObject {
       if (this.st !== 'lobby') { this.fail(ws, 'busy'); return null; }
       if (this.players.size >= this.cfg.max) { this.fail(ws, 'full'); return null; }
       let slot = 0; const used = new Set([...this.players.values()].map(x => x.slot)); while (used.has(slot)) slot++;
-      p = { pid, name: who.name, ws, slot, away: 0, seen: Date.now(), w: 0, x: 0, y: 0, z: 0, yaw: 0, c: 0, f: 0, fin: null, lastP: 0, joined: Date.now() };
+      p = { pid, name: who.name, ws, slot, away: 0, seen: Date.now(), w: 0, x: 0, y: 0, z: 0, yaw: 0, c: 0, f: 0, fin: null, lastP: 0, joined: Date.now(), vc: 0, sigT: 0, sigN: 0, vcT: 0 };
       this.players.set(pid, p);
     }
     this.send(p, { t: 'hi', you: pid, room: this.snap() });
@@ -239,7 +241,7 @@ export class Room extends DurableObject {
 
   snap() {
     const c = this.cfg;
-    return { id: c.id, lock: !!c.pass, max: c.max, pub: c.pub, host: c.hostPid, st: this.st, course: c.course, players: [...this.players.values()].map(p => ({ pid: p.pid, name: p.name, slot: p.slot, away: p.away ? 1 : 0, w: p.w })) };
+    return { id: c.id, lock: !!c.pass, max: c.max, pub: c.pub, host: c.hostPid, st: this.st, course: c.course, players: [...this.players.values()].map(p => ({ pid: p.pid, name: p.name, slot: p.slot, away: p.away ? 1 : 0, w: p.w, v: p.vc ? 1 : 0 })) };
   }
   broadcastRoom() { this.all({ t: 'room', room: this.snap() }); }
   report() {
@@ -276,6 +278,16 @@ export class Room extends DurableObject {
         p.x = n(m.x); p.y = n(m.y); p.z = n(m.z); p.yaw = n(m.w); p.c = Math.max(0, Math.min(999, m.c | 0)); p.f = m.f | 0; p.seen = now; this.dirty = true; return;
       }
       case 'ping': this.send(p, { t: 'pong' }); p.seen = Date.now(); return;
+      case 'sig': {                                                                        // sesli sohbet: WebRTC sinyali yalnız aynı odadaki başka bir oyuncuya aktarılır
+        const now = Date.now(); if (now - p.sigT >= 1000) { p.sigT = now; p.sigN = 0; } if (++p.sigN > 240) return;
+        const q = this.players.get(String(m.to || '')); if (!q || q === p || !q.ws || q.away) return;
+        const d = m.d; if (!d || typeof d !== 'object' || JSON.stringify(d).length > 9000) return;
+        this.send(q, { t: 'sig', from: p.pid, d }); p.seen = now; return;
+      }
+      case 'vc': {                                                                         // mikrofonum açık / kapalı (yalnız bilgi: ses sunucudan geçmez)
+        const now = Date.now(); if (now - p.vcT < 300) return; p.vcT = now; const v = m.on ? 1 : 0; if (v === p.vc) return;
+        p.vc = v; this.broadcastRoom(); return;
+      }
       case 'start': if (host && this.st === 'lobby') this.start(); return;
       case 'set':
         if (host && this.st === 'lobby') {
@@ -340,12 +352,28 @@ export class Room extends DurableObject {
 /* ============================================================
  *  Worker girişi
  * ============================================================ */
+/* Sesli sohbet için ICE sunucuları: STUN her zaman; Cloudflare TURN anahtarı tanımlıysa (TURN_KEY_ID + TURN_KEY_API_TOKEN gizli değişkenleri) kısa ömürlü TURN kimliği de verilir. */
+async function iceServers(env) {
+  const out = { ok: true, ice: [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }], turn: false };
+  if (!env || !env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) return out;
+  try {
+    const r = await fetch('https://rtc.live.cloudflare.com/v1/turn/keys/' + env.TURN_KEY_ID + '/credentials/generate-ice-servers', {
+      method: 'POST', headers: { authorization: 'Bearer ' + env.TURN_KEY_API_TOKEN, 'content-type': 'application/json' }, body: JSON.stringify({ ttl: 6 * 3600 })
+    });
+    if (!r.ok) return out;
+    const j = await r.json();
+    if (Array.isArray(j.iceServers) && j.iceServers.length) { out.ice = j.iceServers; out.turn = true; }
+  } catch (e) { /* TURN olmadan STUN ile devam */ }
+  return out;
+}
+
 export default {
   async fetch(req, env) {
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     const url = new URL(req.url), p = url.pathname;
     try {
       if (p === '/health') return json({ ok: true, v: 1 });
+      if (p === '/turn') return json(await iceServers(env));
       if (p === '/ad' || p === '/odalar' || p === '/oda' || /^\/oda\/\d{4,6}$/.test(p)) {
         const r = await stubOf(env.REGISTRY, 'main').fetch(req);
         return new Response(r.body, { status: r.status, headers: Object.assign({ 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }, CORS) });

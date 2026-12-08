@@ -406,6 +406,34 @@ body.inroom #rboard{display:flex}
 #rres{position:absolute;inset:0;display:grid;place-items:center;padding:16px;background:rgba(3,5,16,.62);backdrop-filter:blur(3px);pointer-events:auto}
 .rbox{width:min(420px,100%);max-height:92%;display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:24px;background:linear-gradient(180deg,#19225c,#0d1330);border:2px solid rgba(255,255,255,.18);box-shadow:0 20px 60px rgba(0,0,0,.6)}
 .rtitle{font-family:var(--disp);font-size:clamp(20px,6vw,26px);text-align:center}
+
+
+/* ===== Sesli sohbet ===== */
+.vcb,.vcl{color:#cfd6ff}
+.vcb svg,.vcl svg{display:block}
+.vcb .sl,.vcl .sl{stroke:#ff6a7e;stroke-width:2.6;opacity:0}
+.vcb.mic:not(.on) .sl,.vcl.mic:not(.on) .sl,.vcb.ear.off .sl,.vcl.ear.off .sl{opacity:1}
+.vcb.mic:not(.on),.vcl.mic:not(.on){color:#9aa3d6}
+.vcb.on,.vcl.on{color:#fff;background:linear-gradient(180deg,#2fd27f,#16a35a);border-color:rgba(255,255,255,.55);box-shadow:0 0 0 0 rgba(47,210,127,.6)}
+.vcb.on.talk,.vcl.on.talk{animation:vcpulse .9s ease-out infinite}
+.vcb.ear.off,.vcl.ear.off{color:#9aa3d6;background:rgba(10,14,36,.7)}
+@keyframes vcpulse{0%{box-shadow:0 0 0 0 rgba(47,210,127,.75)}100%{box-shadow:0 0 0 12px rgba(47,210,127,0)}}
+body:not(.inroom) #hudRight .rowb.vc{display:none}
+#hudRight .rowb.vc{margin-top:-2px}
+#vcRow{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.vcl{display:flex;align-items:center;gap:9px;padding:9px 12px;border-radius:14px;background:var(--panel2);border:2px solid var(--line);text-align:left;min-height:52px;min-width:0}
+.vcl:active{transform:scale(.97)}
+.vcl svg{flex:none}
+.vcl .lb{font-weight:800;font-size:14px;line-height:1.15} .vcl small{display:block;font-size:11px;color:var(--mut);font-weight:600;margin-top:1px}
+.vcl.on small{color:#e6fff1}
+.vcl .lb,.vcl small{min-width:0}
+.vcl{flex-wrap:wrap}
+.vcl .lb{flex:1 1 0} .vcl small{flex:0 0 100%;margin-left:31px;margin-top:-4px}
+#rmPlayers li.talk{border-color:#37e08b;box-shadow:0 0 0 3px rgba(55,224,139,.25)}
+#rmPlayers .vm{flex:none;width:28px;height:28px;border-radius:9px;background:rgba(255,255,255,.1);font-size:13px}
+#rmPlayers .tg .mc{margin-right:3px}
+#rboard .r.talk .n{color:#7dffb4}
+#rboard .r.talk .n::after{content:" 🎤";font-size:.85em}
 </style>
 </head>
 <body>
@@ -435,6 +463,10 @@ body.inroom #rboard{display:flex}
       <button class="ib" id="btnMute" title="Ses">🔊</button>
       <button class="ib" id="btnSet" title="Ayarlar">⚙️</button>
       <button class="ib" id="btnMenu" title="Menü">☰</button>
+    </div>
+    <div class="rowb vc">
+      <button class="ib vcb mic" id="btnVcMic" aria-label="Mikrofon" aria-pressed="false" title="Mikrofonu aç"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/><path class="sl" d="M4 4l16 16"/></svg></button>
+      <button class="ib vcb ear" id="btnVcEar" aria-label="Diğer oyuncuların sesi" aria-pressed="false" title="Diğerlerinin sesini kapat"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="7" rx="2"/><rect x="17" y="14" width="4" height="7" rx="2"/><path class="sl" d="M4 4l16 16"/></svg></button>
     </div>
     <div id="meter"><span id="meterTop">🏁</span><div id="meterFill"></div><div id="meterMark"></div></div>
   </div>
@@ -507,6 +539,10 @@ body.inroom #rboard{display:flex}
     </div>
     <div class="pbody">
       <div id="rmStatus" class="note"></div>
+      <div id="vcRow">
+        <button class="vcl mic" id="btnVcMicL" aria-pressed="false"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/><path class="sl" d="M4 4l16 16"/></svg><span class="lb">Mikrofon</span><small id="vcState">Mikrofon kapalı</small></button>
+        <button class="vcl ear" id="btnVcEarL" aria-pressed="false"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="7" rx="2"/><rect x="17" y="14" width="4" height="7" rx="2"/><path class="sl" d="M4 4l16 16"/></svg><span class="lb">Diğerleri</span><small id="vcEarState">Sesler açık</small></button>
+      </div>
       <ul id="rmPlayers"></ul>
       <div class="cpk" id="rmCourse">
         <button class="key sq" id="rmPrev" aria-label="Önceki parkur"><i class="ar l"></i></button>
@@ -3168,9 +3204,11 @@ const NET = {
         const first = this._first; this.you = m.you; this.room = m.room; this.open = true; this.lostAt = 0; this._err = '';
         clearInterval(this.pingT); this.pingT = setInterval(() => { if (this.open) { this.pingAt = Date.now(); this.send({ t: 'ping' }); } }, 10000);
         if (first) { this._first = null; first({ ok: true }); } else Friends.conn(false);
+        if (Voice.mic) this.send({ t: 'vc', on: true });
         Friends.roomChanged(); break;
       }
       case 'room': this.room = m.room; Friends.roomChanged(); break;
+      case 'sig': Voice.onSig(m.from, m.d); break;
       case 'err': this._err = String(m.c || ''); break;
       case 'go': Race.go(m); break;
       case 's': Race.snap(m.p); break;
@@ -3189,8 +3227,8 @@ const NET = {
     if (!this.lostAt) { this.lostAt = Date.now(); Friends.conn(true); }
     clearTimeout(this.retryT); this.retryT = setTimeout(() => { if (this.wantOpen && !this.ws) this._open(); }, 1500);
   },
-  forceLeave(msg) { this._teardown(); this.wantOpen = false; this.room = null; this.rid = ''; this.you = ''; Race.abort(); Friends.left(msg); },
-  leave() { this.send({ t: 'leave' }); this._teardown(); this.wantOpen = false; this.room = null; this.rid = ''; this.you = ''; Race.abort(); Friends.left(''); }
+  forceLeave(msg) { Voice.stop(); this._teardown(); this.wantOpen = false; this.room = null; this.rid = ''; this.you = ''; Race.abort(); Friends.left(msg); },
+  leave() { Voice.stop(); this.send({ t: 'leave' }); this._teardown(); this.wantOpen = false; this.room = null; this.rid = ''; this.you = ''; Race.abort(); Friends.left(''); }
 };
 document.addEventListener('visibilitychange', () => { if (!document.hidden && NET.wantOpen && !NET.open && !NET.ws) { clearTimeout(NET.retryT); NET._open(); } });
 
@@ -3281,6 +3319,7 @@ const Friends = {
     $('#btnRoomStart').onclick = () => NET.send({ t: 'start' });
     $('#rmPrev').onclick = () => this.course(-1); $('#rmNext').onclick = () => this.course(1);
     $('#btnRresBack').onclick = () => Race.toLobby();
+    Voice.init();
   },
   note(t, cls) { const n = $('#frNote'); n.textContent = t || ''; n.className = 'note' + (cls ? ' ' + cls : ''); },
   ensureName() {
@@ -3372,7 +3411,7 @@ const Friends = {
   /* ---- oda lobisi ---- */
   conn(lost) { const c = $('#rconn'); if (c) c.classList.toggle('hidden', !lost); const s = $('#rmStatus'); if (lost && s) { s.textContent = 'Bağlantı koptu · yeniden deneniyor…'; s.className = 'note err'; } else if (NET.room) this.renderRoom(); },
   roomChanged() {
-    this.badge(); Race.roster();
+    this.badge(); Race.roster(); Voice.sync();
     if (G.state === 'menu' && this.page === 'friends' && NET.room) { $('#friends').classList.add('hidden'); $('#roomPg').classList.remove('hidden'); this.renderRoom(); }
   },
   left(msg) { Race.cleanup(); $('#rconn').classList.add('hidden'); this.badge(); if (G.state !== 'menu') toMenu(); this.show(this.page === 'friends' || curPage === 'friends' ? 'friends' : this.page); if (msg) toast(msg); },
@@ -3392,9 +3431,11 @@ const Friends = {
       const p = by[i];
       if (!p) { ul.appendChild(el('li', 'empty', 'boş')); continue; }
       const li = el('li', (p.pid === NET.you ? 'me ' : '') + (p.away ? 'away' : ''));
+      li.dataset.pid = p.pid;
       const sl = el('span', 'sl', String(i + 1)); sl.style.background = SLOT_COL[i % SLOT_COL.length]; li.appendChild(sl);
       const tx = el('div', 'tx'); tx.appendChild(el('span', 'nm', (p.pid === rm.host ? '👑 ' : '') + p.name));
-      const tags = [p.pid === NET.you ? 'SEN' : '', p.w ? '🏆 ' + p.w : '', p.away ? 'bağlantı yok' : ''].filter(Boolean).join(' · '); if (tags) tx.appendChild(el('span', 'tg', tags)); li.appendChild(tx);
+      const tags = [p.pid === NET.you ? 'SEN' : '', p.v ? '🎤' : '', p.w ? '🏆 ' + p.w : '', p.away ? 'bağlantı yok' : ''].filter(Boolean).join(' · '); if (tags) tx.appendChild(el('span', 'tg', tags)); li.appendChild(tx);
+      if (p.pid !== NET.you && (p.v || Voice.muted.has(p.pid))) { const vm = el('button', 'vm', Voice.muted.has(p.pid) ? '🔇' : '🔈'); vm.title = Voice.muted.has(p.pid) ? 'Sesini aç' : 'Sesini kapat'; vm.onclick = () => Voice.toggleMuteOne(p.pid); li.appendChild(vm); }
       if (host && lobby && p.pid !== NET.you) { const k = el('button', 'kk', '✕'); k.title = 'Odadan at'; k.onclick = () => { NET.send({ t: 'kick', pid: p.pid }); }; li.appendChild(k); }
       ul.appendChild(li);
     }
@@ -3515,7 +3556,7 @@ const Race = {
     const rm = NET.room; if (!rm || !this.on) return; const N = G.N || 1;
     const rows = rm.players.map(p => {
       const me = p.slot === this.slot, g = this.ghosts.get(p.slot), f = this.fins[p.slot];
-      return { slot: p.slot, name: p.name, me, c: me ? G.cur : (g ? g.c : 0), fin: f ? f.rank : 0, away: p.away };
+      return { slot: p.slot, pid: p.pid, name: p.name, me, c: me ? G.cur : (g ? g.c : 0), fin: f ? f.rank : 0, away: p.away };
     }).sort((a, b) => (a.fin && b.fin ? a.fin - b.fin : a.fin ? -1 : b.fin ? 1 : b.c - a.c));
     const top = rows.slice(0, 5), mi = rows.findIndex(r => r.me); if (mi >= 5) top[4] = rows[mi];
     const sig = top.map(r => r.slot + ':' + r.c + ':' + r.fin + ':' + (rows.indexOf(r))).join('|') + rows.length;
@@ -3523,6 +3564,7 @@ const Race = {
       this.sig = sig; const box = $('#rboard'); box.textContent = '';
       top.forEach(r => {
         const row = el('div', 'r' + (r.me ? ' me' : '') + (r.fin ? ' fin' : '')), pos = rows.indexOf(r) + 1;
+        row.dataset.pid = r.pid;
         row.appendChild(el('span', 'k', String(pos))); const d = el('span', 'dotc'); d.style.background = SLOT_COL[r.slot % SLOT_COL.length]; row.appendChild(d);
         row.appendChild(el('span', 'n', r.name)); row.appendChild(el('span', 'p', r.fin ? '🏁' : r.c + '/' + N)); box.appendChild(row);
       });
@@ -3547,6 +3589,239 @@ const Race = {
   abort() { if (this.on) { this.cleanup(); if (G.state !== 'menu') toMenu(); } }
 };
 
+/* ---- 85-voice.js ---- */
+/* ===== Sesli sohbet: odadaki oyuncular birbirine doğrudan (WebRTC, yalnız ses) bağlanır; sunucu yalnızca sinyal taşır, ses kaydedilmez ===== */
+/* Bağlantı yalnız gerektiğinde kurulur: ben konuşuyorsam ya da dinlediğim biri konuşuyorsa. Kimse konuşmuyorsa hiçbir bağlantı (ve IP paylaşımı) yoktur. */
+const Voice = {
+  mic: false,                  // mikrofonum açık mı
+  hear: true,                  // diğerlerini dinliyor muyum
+  muted: new Set(),            // tek tek susturduğum oyuncular (oda boyunca)
+  peers: new Map(),            // pid -> eş bağlantısı
+  stream: null, track: null,
+  ice: null, iceAt: 0, icePromise: null,
+  ctx: null, timer: 0, busy: false, meTalk: false, meAn: null, retry: false,
+  declined: new Map(), asked: new Map(),
+
+  ok() { return !!(window.RTCPeerConnection && navigator.mediaDevices && navigator.mediaDevices.getUserMedia); },
+  why() {
+    if (!window.RTCPeerConnection) return 'Bu cihaz sesli sohbeti desteklemiyor';
+    if (!navigator.mediaDevices) return window.isSecureContext === false ? 'Mikrofon bu bağlantıda kullanılamıyor (güvenli bağlantı gerekli)' : 'Mikrofon bulunamadı';
+    return 'Mikrofon kullanılamıyor';
+  },
+  native(on) { try { if (window.TikirNative && window.TikirNative.voice) window.TikirNative.voice(!!on); } catch (e) { /* uygulama dışı */ } },
+
+  /* ---- STUN / TURN ---- */
+  iceReady() {
+    if (this.ice && Date.now() - this.iceAt < 20 * 60e3) return Promise.resolve();
+    if (this.icePromise) return this.icePromise;
+    this.icePromise = (async () => {
+      let ice = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
+      try { const r = await NET.api('GET', '/turn'); if (r.s === 200 && Array.isArray(r.j.ice) && r.j.ice.length) ice = r.j.ice; } catch (e) { /* varsayılan STUN */ }
+      this.ice = ice; this.iceAt = Date.now(); this.icePromise = null;
+    })();
+    return this.icePromise;
+  },
+
+  /* ---- hangi oyuncularla bağlanacağız ---- */
+  want(other) { return this.mic || (this.hear && !!other.v); },
+  sync() {
+    const rm = NET.room;
+    if (!rm || !NET.you) { this.ui(); return; }
+    const ids = new Map(rm.players.filter(p => p.pid !== NET.you && !p.away && this.want(p)).map(p => [p.pid, p]));
+    for (const pid of [...this.peers.keys()]) if (!ids.has(pid)) this.drop(pid, true);
+    if (this.ok()) {
+      const now = Date.now();
+      for (const pid of ids.keys()) {
+        if (this.peers.has(pid)) continue;
+        if (NET.you < pid) { if (now - (this.declined.get(pid) || 0) > 20e3) this.start(pid); }                  // düşük kimlikli taraf teklif verir (çakışma olmaz)
+        else if (now - (this.asked.get(pid) || 0) > 3e3) { this.asked.set(pid, now); NET.send({ t: 'sig', to: pid, d: { need: 1 } }); }   // yüksek kimlikli taraf teklif ister
+      }
+    }
+    this.ui(); this.loop();
+  },
+  async make(pid, sid) {
+    await this.iceReady();
+    if (this.peers.has(pid) || !NET.room) return this.peers.get(pid) || null;
+    let pc; try { pc = new RTCPeerConnection({ iceServers: this.ice, bundlePolicy: 'max-bundle' }); } catch (e) { return null; }
+    const P = { pid, pc, sid, tr: null, audio: null, an: null, lvl: 0, talk: false, hold: 0, queue: [], rdy: false, offerer: false, fails: 0, src: null };
+    this.peers.set(pid, P);
+    pc.onicecandidate = e => { if (e.candidate) NET.send({ t: 'sig', to: pid, d: { sid: P.sid, ice: e.candidate.toJSON() } }); };
+    pc.ontrack = e => this.attach(P, e);
+    pc.onconnectionstatechange = () => this.state(P);
+    return P;
+  },
+  async start(pid) {
+    const P = await this.make(pid, Math.random().toString(36).slice(2, 10)); if (!P || P.tr) return;
+    P.offerer = true;
+    try { P.tr = P.pc.addTransceiver('audio', { direction: 'sendrecv' }); } catch (e) { this.drop(pid, false); return; }
+    if (this.track) P.tr.sender.replaceTrack(this.track).catch(() => { /* geç */ });
+    await this.offer(P, false);
+  },
+  async offer(P, restart) {
+    try {
+      const o = await P.pc.createOffer(restart ? { iceRestart: true } : undefined);
+      await P.pc.setLocalDescription(o);
+      NET.send({ t: 'sig', to: P.pid, d: { sid: P.sid, sdp: { type: o.type, sdp: o.sdp } } });
+    } catch (e) { /* bağlantı kapandı */ }
+  },
+  async onSig(from, d) {
+    const rm = NET.room; if (!rm || !d || typeof d !== 'object' || !this.ok()) return;
+    const who = rm.players.find(p => p.pid === from); if (!who || who.away) return;
+    let P = this.peers.get(from);
+    try {
+      if (d.bye) { if (P && (!d.sid || P.sid === d.sid)) { this.drop(from, false); this.sync(); } return; }
+      if (d.no) { if (P && P.sid === d.sid) this.drop(from, false); this.declined.set(from, Date.now()); return; }
+      if (d.need) {                                                                // karşı taraf benden teklif istiyor
+        this.declined.delete(from);
+        if (NET.you < from && this.want(who)) { if (P && P.pc.connectionState === 'connected') return; if (P) this.drop(from, false); this.start(from); }
+        return;
+      }
+      if (d.sdp && d.sdp.type === 'offer') {
+        if (!this.want(who)) { NET.send({ t: 'sig', to: from, d: { sid: d.sid, no: 1 } }); return; }   // dinlemek / konuşmak istemiyorum
+        if (P && P.sid !== d.sid) { this.drop(from, false); P = null; }            // karşı taraf yeniden başlamış
+        if (!P) P = await this.make(from, d.sid); if (!P) return;
+        if (P.offerer) return;
+        await P.pc.setRemoteDescription(d.sdp);
+        for (const t of P.pc.getTransceivers()) if (t.receiver && t.receiver.track && t.receiver.track.kind === 'audio') { try { t.direction = 'sendrecv'; } catch (e) { /* geç */ } P.tr = t; }
+        if (this.track && P.tr) P.tr.sender.replaceTrack(this.track).catch(() => { /* geç */ });
+        const a = await P.pc.createAnswer(); await P.pc.setLocalDescription(a);
+        NET.send({ t: 'sig', to: from, d: { sid: P.sid, sdp: { type: a.type, sdp: a.sdp } } });
+        P.rdy = true; this.flush(P);
+      } else if (!P || P.sid !== d.sid) { return; }
+      else if (d.sdp && d.sdp.type === 'answer') { await P.pc.setRemoteDescription(d.sdp); P.rdy = true; this.flush(P); }
+      else if (d.ice) { if (P.rdy) await P.pc.addIceCandidate(d.ice); else P.queue.push(d.ice); }
+    } catch (e) { /* eski / bozuk sinyal */ }
+  },
+  flush(P) { const q = P.queue.splice(0); for (const c of q) P.pc.addIceCandidate(c).catch(() => { /* geç */ }); },
+  state(P) {
+    const s = P.pc.connectionState;
+    if (s === 'connected') { P.fails = 0; return; }
+    if (s === 'failed' && this.peers.get(P.pid) === P) {                          // bağlanamadı: teklif veren taraf ICE'ı yeniler, diğeri bekler
+      if (P.offerer && ++P.fails <= 2) this.offer(P, true);
+      else if (!P.offerer || P.fails > 2) { const pid = P.pid; this.drop(pid, true); setTimeout(() => { if (NET.room) this.sync(); }, 1500); }
+    }
+  },
+  drop(pid, notify) {
+    const P = this.peers.get(pid); if (!P) return; this.peers.delete(pid);
+    if (notify) NET.send({ t: 'sig', to: pid, d: { sid: P.sid, bye: 1 } });
+    try { P.pc.onicecandidate = P.pc.ontrack = P.pc.onconnectionstatechange = null; P.pc.close(); } catch (e) { /* geç */ }
+    if (P.audio) { try { P.audio.pause(); P.audio.srcObject = null; P.audio.remove(); } catch (e) { /* geç */ } }
+    try { if (P.src) P.src.disconnect(); } catch (e) { /* geç */ }
+    this.paint();
+  },
+
+  /* ---- gelen ses ---- */
+  attach(P, e) {
+    const ms = (e.streams && e.streams[0]) || new MediaStream([e.track]);
+    if (!P.audio) { const a = document.createElement('audio'); a.autoplay = true; a.playsInline = true; a.style.display = 'none'; document.body.appendChild(a); P.audio = a; }
+    P.audio.srcObject = ms; this.vol(P);
+    const go = () => { const pr = P.audio && P.audio.play(); if (pr && pr.catch) pr.catch(() => { this.retry = true; }); };
+    go();
+    try {                                                                         // konuşuyor göstergesi için ses düzeyi
+      const ctx = this.audioCtx(); if (ctx) { P.src = ctx.createMediaStreamSource(ms); P.an = ctx.createAnalyser(); P.an.fftSize = 256; P.src.connect(P.an); }
+    } catch (x) { P.an = null; }
+  },
+  vol(P) { if (P.audio) P.audio.muted = !this.hear || this.muted.has(P.pid); },
+  volAll() { for (const P of this.peers.values()) this.vol(P); },
+  audioCtx() {
+    if (!this.ctx) { const C = window.AudioContext || window.webkitAudioContext; if (!C) return null; try { this.ctx = new C(); } catch (e) { return null; } }
+    if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => { /* jest bekler */ });
+    return this.ctx;
+  },
+
+  /* ---- mikrofon ---- */
+  async toggleMic() {
+    if (this.busy) return; this.busy = true;
+    try {
+      if (this.mic) { this.micOff(true); return; }
+      if (!NET.room) { toast('Önce bir odaya gir'); return; }
+      if (!this.ok()) { toast(this.why()); return; }
+      const s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+      if (!NET.room) { s.getTracks().forEach(t => t.stop()); return; }                // izin verilirken odadan çıkılmış
+      this.native(true);
+      this.stream = s; this.track = s.getAudioTracks()[0]; this.mic = true;
+      this.track.onended = () => { if (this.mic) this.micOff(true); };
+      try { const ctx = this.audioCtx(); if (ctx) { this.meAn = ctx.createMediaStreamSource(s); this.meAn.an = ctx.createAnalyser(); this.meAn.an.fftSize = 256; this.meAn.connect(this.meAn.an); } } catch (x) { this.meAn = null; }
+      for (const P of this.peers.values()) if (P.tr) P.tr.sender.replaceTrack(this.track).catch(() => { /* geç */ });
+      NET.send({ t: 'vc', on: true });
+      this.sync(); toast('🎤 Mikrofon açık');
+    } catch (e) {
+      const n = e && e.name; toast(n === 'NotAllowedError' || n === 'SecurityError' ? 'Mikrofon izni verilmedi (Ayarlar > Tıkır Kule > Mikrofon)' : n === 'NotFoundError' ? 'Mikrofon bulunamadı' : 'Mikrofon açılamadı');
+    } finally { this.busy = false; this.ui(); }
+  },
+  micOff(notify) {
+    this.mic = false; this.meTalk = false;
+    try { if (this.meAn) { this.meAn.disconnect(); this.meAn = null; } } catch (e) { /* geç */ }
+    for (const P of this.peers.values()) if (P.tr) P.tr.sender.replaceTrack(null).catch(() => { /* geç */ });
+    if (this.stream) { this.stream.getTracks().forEach(t => { t.onended = null; try { t.stop(); } catch (e) { /* geç */ } }); }
+    this.stream = null; this.track = null; this.native(false);
+    if (notify) { NET.send({ t: 'vc', on: false }); toast('Mikrofon kapalı'); }
+    this.sync(); this.paint();
+  },
+  toggleEar() {
+    this.hear = !this.hear; save.vcHear = this.hear ? 1 : 0; persist();
+    this.volAll(); this.sync(); this.ui();
+    toast(this.hear ? '🎧 Diğer oyuncuların sesi açık' : '🔇 Diğer oyuncuların sesi kapalı');
+  },
+  toggleMuteOne(pid) {
+    if (this.muted.has(pid)) this.muted.delete(pid); else this.muted.add(pid);
+    const P = this.peers.get(pid); if (P) this.vol(P);
+    Friends.renderRoomIfVisible(); this.ui();
+  },
+
+  /* ---- odadan çıkış ---- */
+  stop() {
+    for (const pid of [...this.peers.keys()]) this.drop(pid, true);
+    if (this.mic || this.stream) this.micOff(false);
+    this.muted.clear(); this.declined.clear(); this.asked.clear(); this.mic = false; this.meTalk = false; clearInterval(this.timer); this.timer = 0; this.ui();
+  },
+
+  /* ---- konuşuyor göstergesi ---- */
+  loop() {
+    const need = this.mic || this.peers.size > 0;
+    if (need && !this.timer) this.timer = setInterval(() => this.tick(), 160);
+    else if (!need && this.timer) { clearInterval(this.timer); this.timer = 0; this.paint(); }
+  },
+  level(an) {
+    if (!an) return 0; const buf = this._b || (this._b = new Uint8Array(256));
+    try { an.getByteTimeDomainData(buf); } catch (e) { return 0; }
+    let s = 0; for (let i = 0; i < an.fftSize; i++) { const v = (buf[i] - 128) / 128; s += v * v; } return Math.sqrt(s / an.fftSize);
+  },
+  tick() {
+    const now = Date.now(); let chg = false;
+    if (this.retry) { this.retry = false; for (const P of this.peers.values()) if (P.audio && P.audio.paused) P.audio.play().catch(() => { this.retry = true; }); }
+    const me = this.mic && this.meAn ? this.level(this.meAn.an) > 0.02 : false;
+    if (me !== this.meTalk) { this.meTalk = me; chg = true; }
+    for (const P of this.peers.values()) {
+      const on = this.level(P.an) > 0.02; if (on) P.hold = now + 350;
+      const t = now < P.hold && !this.muted.has(P.pid) && this.hear; if (t !== P.talk) { P.talk = t; chg = true; }
+    }
+    if (chg) this.paint();
+  },
+  talking(pid) { if (pid === NET.you) return this.meTalk; const P = this.peers.get(pid); return !!(P && P.talk); },
+  paint() {
+    const mark = (sel, key) => $$(sel).forEach(n => { const pid = n.getAttribute(key); n.classList.toggle('talk', !!pid && this.talking(pid)); });
+    mark('#rmPlayers li[data-pid]', 'data-pid'); mark('#rboard .r[data-pid]', 'data-pid');
+  },
+
+  /* ---- düğmeler ---- */
+  ui() {
+    const inRoom = !!NET.room;
+    for (const id of ['btnVcMic', 'btnVcMicL']) { const b = $('#' + id); if (!b) continue; b.classList.toggle('on', this.mic); b.classList.toggle('talk', this.mic && this.meTalk); b.setAttribute('aria-pressed', this.mic ? 'true' : 'false'); b.title = this.mic ? 'Mikrofonu kapat' : 'Mikrofonu aç'; }
+    for (const id of ['btnVcEar', 'btnVcEarL']) { const b = $('#' + id); if (!b) continue; b.classList.toggle('off', !this.hear); b.setAttribute('aria-pressed', this.hear ? 'false' : 'true'); b.title = this.hear ? 'Diğerlerinin sesini kapat' : 'Diğerlerinin sesini aç'; }
+    const t = $('#vcState'); if (t) t.textContent = !inRoom ? '' : this.mic ? 'Mikrofon açık' : 'Mikrofon kapalı';
+    const e = $('#vcEarState'); if (e) e.textContent = this.hear ? 'Sesler açık' : 'Sesler kapalı';
+  },
+  init() {
+    this.hear = save.vcHear !== 0;
+    const mic = () => this.toggleMic(), ear = () => this.toggleEar();
+    for (const id of ['btnVcMic', 'btnVcMicL']) { const b = $('#' + id); if (b) b.onclick = mic; }
+    for (const id of ['btnVcEar', 'btnVcEarL']) { const b = $('#' + id); if (b) b.onclick = ear; }
+    document.addEventListener('pointerdown', () => { if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => { /* geç */ }); if (this.retry) this.tick(); }, { passive: true });
+    this.ui();
+  }
+};
+
 /* ---- 99-main.js ---- */
 /* ===== Başlangıç ve ana döngü ===== */
 R.resize();
@@ -3565,7 +3840,7 @@ function frame(ts) {
 requestAnimationFrame(frame);
 
 /* test ve iOS/PC sarmalayıcı için küçük dış arayüz */
-window.TIKIR = { G, save, LB, TT, UI, onGift, startGame, toMenu, update, loadCourse, winRun, COURSES, buildCourse, input, cam, R, ROACH, obsHit, platAt, simRun, simTable, planMove, planDirs, botMove, GLOK: () => GLOK, NET, Gate, Race, Friends, checkName };
+window.TIKIR = { G, save, LB, TT, UI, onGift, startGame, toMenu, update, loadCourse, winRun, COURSES, buildCourse, input, cam, R, ROACH, obsHit, platAt, simRun, simTable, planMove, planDirs, botMove, GLOK: () => GLOK, NET, Gate, Race, Friends, checkName, Voice };
 
 </script>
 </body>
