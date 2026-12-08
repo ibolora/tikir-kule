@@ -14,13 +14,16 @@
  *   GET  /ws/1234  (WebSocket)            -> ilk mesaj {t:'join',pid,tok,pass?}
  *   GET  /turn                            -> { ice:[...] }  sesli sohbet için STUN / TURN sunucuları
  *   WebSocket: {t:'sig',to,d} sesli sohbet sinyali (aynı odadaki oyuncuya aktarılır), {t:'vc',on} mikrofon durumu
+ *   GET  /config                          -> oyun ayarları (parkur sayısı, uzunluklar, odada izinli parkurlar)   [herkese açık]
+ *   POST /uyelik {pid,tok}                -> { ok, grant, exp, until }   yöneticinin verdiği ücretsiz yayın üyeliği var mı (oyun + yayın aktarması sorar)
+ *   /admin/*  (Authorization: Bearer <yönetici şifresi>)   yönetim paneli: ping, config (GET/POST), kullanici?q=, uyelikler, uyelik, uyelik-sil, sifre
  *
  * Kurulum: bu depo Cloudflare'e bağlıdır (Workers Builds); wrangler.jsonc Durable Object sınıflarını ve göçü (migration) tanımlar.
  */
 import { DurableObject } from 'cloudflare:workers';
 
-const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET,POST,OPTIONS', 'access-control-allow-headers': 'content-type' };
-const json = (o, st = 200) => new Response(JSON.stringify(o), { status: st, headers: Object.assign({ 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }, CORS) });
+const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET,POST,OPTIONS', 'access-control-allow-headers': 'content-type,authorization', 'access-control-max-age': '86400' };
+const json = (o, st = 200, extra) => new Response(JSON.stringify(o), { status: st, headers: Object.assign({ 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }, CORS, extra) });
 
 const DAY = 24 * 3600e3;
 const NAME_TTL = 150 * DAY;          // bu kadar süre hiç görünmeyen adlar yeniden alınabilir
@@ -47,14 +50,48 @@ const PID = /^[A-Za-z0-9_-]{6,40}$/;
 const TOK = /^[A-Za-z0-9]{16,48}$/;
 const newTok = () => { const a = new Uint8Array(16); crypto.getRandomValues(a); return [...a].map(x => x.toString(36).padStart(2, '0')).join('').slice(0, 24); };
 const safeEq = (a, b) => { a = String(a); b = String(b); if (a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; };
-const readJson = async req => { try { const t = await req.text(); return t.length > 4096 ? null : JSON.parse(t); } catch (e) { return null; } };
+const readJson = async (req, max = 4096) => { try { const t = await req.text(); return t.length > max ? null : JSON.parse(t); } catch (e) { return null; } };
 const stubOf = (ns, name) => ns.get(ns.idFromName(name));
+
+/* ---------- oyun ayarları (yönetim panelinden değişir) ---------- */
+const COUNT_MIN = 10, COUNT_MAX = 500, COUNT_DEF = COURSES, LEN_MIN = 20, LEN_MAX = 600, LEN_DEF = 150;
+/* parkur sayısı, tuş sayısı (uzunluk) ve odalarda seçilebilecek parkurlar. room.allow: null = hepsi. room.len: 0 = normal uzunluk. lenBy: { parkurNo(0 tabanlı): uzunluk } */
+function cleanCfg(x, rev) {
+  const o = x && typeof x === 'object' ? x : {};
+  const int = (v, lo, hi, d) => { v = Math.round(Number(v)); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; };
+  const courses = int(o.courses, COUNT_MIN, COUNT_MAX, COUNT_DEF), len = int(o.len, LEN_MIN, LEN_MAX, LEN_DEF);
+  const by = src => {
+    const out = {};
+    if (src && typeof src === 'object') for (const k of Object.keys(src)) { const i = Number(k), v = Math.round(Number(src[k])); if (Number.isInteger(i) && i >= 0 && i < courses && Number.isFinite(v) && v >= LEN_MIN && v <= LEN_MAX) out[i] = v; }
+    return out;
+  };
+  const r = o.room && typeof o.room === 'object' ? o.room : {};
+  let allow = null;
+  if (Array.isArray(r.allow)) { const a = [...new Set(r.allow.map(Number).filter(i => Number.isInteger(i) && i >= 0 && i < courses))].sort((a, b) => a - b); if (a.length && a.length < courses) allow = a; }
+  return { rev: rev | 0, courses, len, lenBy: by(o.lenBy), room: { allow, len: r.len ? int(r.len, LEN_MIN, LEN_MAX, 0) : 0, lenBy: by(r.lenBy) } };
+}
+const roomAllowed = (cfg, c) => c >= 0 && c < cfg.courses && (!cfg.room.allow || cfg.room.allow.includes(c));
+/* istenen parkur odada yasaksa sıradaki izinli parkura (yoksa ilk izinliye) geçilir */
+function roomPick(cfg, want) {
+  const c = Math.max(0, Math.min(cfg.courses - 1, want | 0));
+  if (roomAllowed(cfg, c)) return c;
+  const a = cfg.room.allow || [0];
+  return a.find(i => i >= c) != null ? a.find(i => i >= c) : a[a.length - 1];
+}
+const roomLen = (cfg, c) => cfg.room.lenBy[c] || cfg.room.len || cfg.lenBy[c] || cfg.len;
+
+/* ---------- yönetici şifresi ----------
+ * Kodda yalnız tuzlu özet durur (şifrenin kendisi değil). Panelden "Şifre değiştir" yeni özeti depolamaya yazar ve bu ilk özetin yerine geçer.
+ * İstenirse Cloudflare'de ADMIN_TOKEN gizli değişkeni de tanımlanabilir; o da her zaman geçerlidir (yedek anahtar). */
+const ADMIN_SALT = '9fd5800d7ff461f2', ADMIN_HASH = 'ffb09b4d7e9fbf6e85dc4d79ff246bef5f1f0db19b6fb990bf92aabe08d1877f';
+const sha256hex = async str => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str)))].map(x => x.toString(16).padStart(2, '0')).join('');
+const HOUR = 3600e3, LEASE = HOUR;                     // süresiz üyelikte yayın aktarmasına verilen kiralama süresi (iptal en geç bu kadar sürede işler)
 
 /* ============================================================
  *  Registry: adlar + açık oda listesi (tek örnek: "main")
  * ============================================================ */
 export class Registry extends DurableObject {
-  constructor(ctx, env) { super(ctx, env); this.rooms = new Map(); }
+  constructor(ctx, env) { super(ctx, env); this.rooms = new Map(); this.fails = new Map(); this._cfg = null; this._cfgAt = 0; }
 
   async fetch(req) {
     const url = new URL(req.url), p = url.pathname, m = req.method;
@@ -62,6 +99,10 @@ export class Registry extends DurableObject {
       if (p === '/ad' && m === 'GET') return this.avail(url);
       if (p === '/ad' && m === 'POST') return this.claim(await readJson(req));
       if (p === '/odalar' && m === 'GET') return this.list();
+      if (p === '/config' && m === 'GET') return json(Object.assign({ ok: true }, await this.cfg()), 200, { 'cache-control': 'public, max-age=20' });
+      if (p === '/_cfg' && m === 'POST') return json(Object.assign({ ok: true }, await this.cfg()));                 // yalnız Room nesnesi çağırır
+      if (p === '/uyelik' && m === 'POST') return this.grantCheck(await readJson(req));
+      if (p.startsWith('/admin/')) return this.admin(req, p, m, url);
       if (p === '/oda' && m === 'POST') return this.create(await readJson(req));
       const r = /^\/oda\/(\d{4,6})$/.exec(p); if (r && m === 'GET') return this.info(r[1]);
       if (p === '/_who' && m === 'POST') return this.who(await readJson(req));            // yalnız Room nesnesi çağırır (Worker bu yolu dışarı açmaz)
@@ -69,6 +110,97 @@ export class Registry extends DurableObject {
       if (p === '/_del' && m === 'POST') { const b = await readJson(req); if (b) this.rooms.delete(String(b.id)); return json({ ok: true }); }
       return json({ error: 'nf' }, 404);
     } catch (e) { return json({ error: String(e && e.message || e) }, 500); }
+  }
+
+  /* ---- ayarlar ---- */
+  async cfg() {
+    const now = Date.now();
+    if (this._cfg && now - this._cfgAt < 5000) return this._cfg;
+    const st = await this.ctx.storage.get('cfg');
+    this._cfg = cleanCfg(st || {}, st ? st.rev : 0); this._cfgAt = now;
+    return this._cfg;
+  }
+
+  /* ---- ücretsiz yayın üyeliği: oyun ve yayın aktarması kimlik + anahtarla sorar ---- */
+  async grantCheck(b) {
+    if (!b || !PID.test(String(b.pid || '')) || !TOK.test(String(b.tok || ''))) return json({ ok: false });
+    const st = this.ctx.storage, me = await st.get('p:' + b.pid);
+    if (!me || !safeEq(me.tok, b.tok)) return json({ ok: false });
+    const g = await st.get('g:' + b.pid), now = Date.now();
+    if (!g) return json({ ok: true, grant: false });
+    if (g.exp && g.exp <= now) { await st.delete('g:' + b.pid); return json({ ok: true, grant: false }); }
+    return json({ ok: true, grant: true, until: g.exp || 0, exp: Math.min(g.exp || Infinity, now + LEASE) });
+  }
+
+  /* ---- yönetim paneli ---- */
+  async adminOk(req) {
+    const h = req.headers.get('authorization') || '', tok = h.startsWith('Bearer ') ? h.slice(7).trim() : '';
+    if (!tok || tok.length > 200) return false;
+    if (this.env && this.env.ADMIN_TOKEN && safeEq(String(this.env.ADMIN_TOKEN), tok)) return true;
+    const st = await this.ctx.storage.get('adm');
+    return safeEq(await sha256hex(((st && st.salt) || ADMIN_SALT) + ':' + tok), (st && st.hash) || ADMIN_HASH);
+  }
+
+  async admin(req, p, m, url) {
+    const ip = req.headers.get('cf-connecting-ip') || 'x', now = Date.now(), f = this.fails.get(ip), live = f && now - f.t < 15 * 60e3;
+    if (live && f.n >= 8) return json({ error: 'locked' }, 429);                                  // art arda yanlış şifre: 15 dk bekle
+    if (!(await this.adminOk(req))) { this.fails.set(ip, { n: (live ? f.n : 0) + 1, t: now }); return json({ error: 'auth' }, 401); }
+    this.fails.delete(ip);
+    const st = this.ctx.storage;
+    if (p === '/admin/ping' && m === 'GET') {
+      this.sweep(); const cfg = await this.cfg(), g = await st.list({ prefix: 'g:' });
+      return json({ ok: true, rev: cfg.rev, rooms: this.rooms.size, grants: g.size });
+    }
+    if (p === '/admin/config' && m === 'GET') return json(Object.assign({ ok: true }, await this.cfg()));
+    if (p === '/admin/config' && m === 'POST') {
+      const b = await readJson(req, 65536); if (!b) return json({ error: 'json' }, 400);
+      const prev = await this.cfg(), next = cleanCfg(b, prev.rev + 1);
+      await st.put('cfg', next); this._cfg = next; this._cfgAt = Date.now();
+      return json(Object.assign({ ok: true }, next));
+    }
+    if (p === '/admin/kullanici' && m === 'GET') {                                                // ad ara (tam ya da içeren)
+      const q = fold(url.searchParams.get('q') || ''); if (q.length < 2) return json({ ok: true, users: [] });
+      const all = await st.list({ prefix: 'n:' }), hits = [];
+      for (const [k, v] of all) { const key = k.slice(2); if (key.includes(q)) hits.push({ key, v }); }
+      hits.sort((a, b) => (b.key === q) - (a.key === q) || a.key.length - b.key.length);
+      const users = [];
+      for (const h of hits.slice(0, 20)) {
+        const g = await st.get('g:' + h.v.pid);
+        users.push({ pid: h.v.pid, name: h.v.name, seen: h.v.seen || 0, exact: h.key === q, grant: g && (!g.exp || g.exp > now) ? { exp: g.exp || 0, at: g.at || 0 } : null });
+      }
+      return json({ ok: true, users });
+    }
+    if (p === '/admin/uyelikler' && m === 'GET') {
+      const all = await st.list({ prefix: 'g:' }), rows = [];
+      for (const [k, g] of all) {
+        if (g.exp && g.exp <= now) { await st.delete(k); continue; }
+        const me = await st.get('p:' + g.pid);
+        rows.push({ pid: g.pid, name: me ? me.name : g.name, exp: g.exp || 0, at: g.at || 0 });
+      }
+      rows.sort((a, b) => b.at - a.at);
+      return json({ ok: true, rows });
+    }
+    if (p === '/admin/uyelik' && m === 'POST') {                                                  // { pid, days } days: 0 = süresiz
+      const b = await readJson(req); if (!b || !PID.test(String(b.pid || ''))) return json({ error: 'pid' }, 400);
+      const me = await st.get('p:' + b.pid); if (!me) return json({ error: 'nf' }, 404);
+      const days = Math.max(0, Math.min(3650, Math.round(Number(b.days) || 0)));
+      const g = { pid: b.pid, name: me.name, exp: days ? now + days * DAY : 0, at: now };
+      await st.put('g:' + b.pid, g);
+      return json({ ok: true, grant: { exp: g.exp, at: g.at }, name: me.name });
+    }
+    if (p === '/admin/uyelik-sil' && m === 'POST') {
+      const b = await readJson(req); if (!b || !PID.test(String(b.pid || ''))) return json({ error: 'pid' }, 400);
+      const had = !!(await st.get('g:' + b.pid)); await st.delete('g:' + b.pid);
+      return json({ ok: true, had });
+    }
+    if (p === '/admin/sifre' && m === 'POST') {
+      const b = await readJson(req); const yeni = String(b && b.yeni || '');
+      if (yeni.length < 10 || yeni.length > 100) return json({ error: 'short' }, 400);
+      const salt = newTok();
+      await st.put('adm', { salt, hash: await sha256hex(salt + ':' + yeni) });
+      return json({ ok: true });
+    }
+    return json({ error: 'nf' }, 404);
   }
 
   async avail(url) {
@@ -133,11 +265,11 @@ export class Registry extends DurableObject {
     this.sweep();
     for (const r of this.rooms.values()) if (r.hostPid === b.pid) return json({ error: 'has', id: r.id }, 409);   // zaten bir odan var
     const pass = String(b.pass || '').slice(0, 12), max = Math.min(MAX_PLAYERS, Math.max(2, b.max | 0 || MAX_PLAYERS));
-    const course = Math.min(COURSES - 1, Math.max(0, b.course | 0));
+    const cfg = await this.cfg(), course = roomPick(cfg, b.course | 0), len = roomLen(cfg, course);
     for (let k = 0; k < 8; k++) {
       const id = String(1000 + Math.floor(Math.random() * 9000));
       if (this.rooms.has(id)) continue;
-      const r = await stubOf(this.env.ROOMS, 'r' + id).fetch('https://room/init', { method: 'POST', body: JSON.stringify({ id, hostPid: b.pid, host: me.name, pass, max, pub: b.pub !== false, course }) });
+      const r = await stubOf(this.env.ROOMS, 'r' + id).fetch('https://room/init', { method: 'POST', body: JSON.stringify({ id, hostPid: b.pid, host: me.name, pass, max, pub: b.pub !== false, course, len }) });
       if (r.status === 200) {
         this.rooms.set(id, { id, host: me.name, hostPid: b.pid, n: 0, max, lock: !!pass, pub: b.pub !== false, st: 'lobby', course, ts: Date.now() });
         return json({ ok: true, id });
@@ -155,14 +287,14 @@ export class Room extends DurableObject {
     super(ctx, env);
     this.timers = []; this.tickTimer = null; this.reportTimer = null; this.reset();
   }
-  reset() { this.cfg = null; this.players = new Map(); this.st = 'lobby'; this.seed = 1; this.t0 = 0; this.finN = 0; this.deadline = 0; this.banned = new Set(); this.dirty = false; this.last = null; this.hostName = ''; this.tgo = 0; }
+  reset() { this.cfg = null; this.starting = false; this.players = new Map(); this.st = 'lobby'; this.seed = 1; this.t0 = 0; this.finN = 0; this.deadline = 0; this.banned = new Set(); this.dirty = false; this.last = null; this.hostName = ''; this.tgo = 0; }
 
   async fetch(req) {
     const url = new URL(req.url);
     if (url.pathname === '/init' && req.method === 'POST') {
       if (this.cfg) return json({ error: 'exists' }, 409);
       const b = await readJson(req); if (!b) return json({ error: 'json' }, 400);
-      this.cfg = { id: String(b.id), hostPid: b.hostPid, pass: String(b.pass || ''), max: b.max | 0 || MAX_PLAYERS, pub: b.pub !== false, course: b.course | 0 };
+      this.cfg = { id: String(b.id), hostPid: b.hostPid, pass: String(b.pass || ''), max: b.max | 0 || MAX_PLAYERS, pub: b.pub !== false, course: b.course | 0, len: b.len | 0 || LEN_DEF };
       this.hostName = String(b.host || '');
       this.after(90e3, () => { if (!this.players.size) this.destroy(); });                  // kimse girmezse oda kapanır
       return json({ ok: true });
@@ -231,8 +363,8 @@ export class Room extends DurableObject {
       this.players.set(pid, p);
     }
     this.send(p, { t: 'hi', you: pid, room: this.snap() });
-    if (this.st === 'race') this.send(p, { t: 'go', in: 0, course: this.cfg.course, seed: this.seed, rejoin: true, ms: Date.now() - this.t0 });
-    else if (this.st === 'count') this.send(p, { t: 'go', in: Math.max(0, this.tgo - Date.now()), course: this.cfg.course, seed: this.seed });
+    if (this.st === 'race') this.send(p, { t: 'go', in: 0, course: this.cfg.course, len: this.cfg.len, seed: this.seed, rejoin: true, ms: Date.now() - this.t0 });
+    else if (this.st === 'count') this.send(p, { t: 'go', in: Math.max(0, this.tgo - Date.now()), course: this.cfg.course, len: this.cfg.len, seed: this.seed });
     this.broadcastRoom(); this.report();
     if (!this.tickTimer) this.tickTimer = setInterval(() => this.tick(), 100);
     if (!this.reportTimer) this.reportTimer = setInterval(() => this.report(), 25e3);
@@ -241,7 +373,7 @@ export class Room extends DurableObject {
 
   snap() {
     const c = this.cfg;
-    return { id: c.id, lock: !!c.pass, max: c.max, pub: c.pub, host: c.hostPid, st: this.st, course: c.course, players: [...this.players.values()].map(p => ({ pid: p.pid, name: p.name, slot: p.slot, away: p.away ? 1 : 0, w: p.w, v: p.vc ? 1 : 0 })) };
+    return { id: c.id, lock: !!c.pass, max: c.max, pub: c.pub, host: c.hostPid, st: this.st, course: c.course, len: c.len, players: [...this.players.values()].map(p => ({ pid: p.pid, name: p.name, slot: p.slot, away: p.away ? 1 : 0, w: p.w, v: p.vc ? 1 : 0 })) };
   }
   broadcastRoom() { this.all({ t: 'room', room: this.snap() }); }
   report() {
@@ -288,12 +420,9 @@ export class Room extends DurableObject {
         const now = Date.now(); if (now - p.vcT < 300) return; p.vcT = now; const v = m.on ? 1 : 0; if (v === p.vc) return;
         p.vc = v; this.broadcastRoom(); return;
       }
-      case 'start': if (host && this.st === 'lobby') this.start(); return;
+      case 'start': if (host && this.st === 'lobby' && !this.starting) this.begin(); return;
       case 'set':
-        if (host && this.st === 'lobby') {
-          if (m.course != null) this.cfg.course = Math.max(0, Math.min(COURSES - 1, m.course | 0));
-          this.broadcastRoom(); this.report();
-        }
+        if (host && this.st === 'lobby' && m.course != null) this.pickCourse(m.course | 0);
         return;
       case 'kick': {
         if (!host || this.st !== 'lobby') return; const q = this.players.get(String(m.pid || '')); if (!q || q.pid === p.pid) return;
@@ -312,11 +441,26 @@ export class Room extends DurableObject {
     }
   }
 
-  /* ---- yarış akışı ---- */
+  /* ---- parkur seçimi / yarış akışı ---- */
+  async regCfg() { try { const r = await stubOf(this.env.REGISTRY, 'main').fetch('https://r/_cfg', { method: 'POST' }); const j = await r.json(); return cleanCfg(j, j.rev); } catch (e) { return cleanCfg({}, 0); } }
+  async pickCourse(want) {                                                                  // yalnız odada izinli parkurlar seçilebilir; uzunluk ayardan gelir
+    const cfg = await this.regCfg();
+    if (!this.cfg || this.st !== 'lobby' || !roomAllowed(cfg, want)) return;
+    this.cfg.course = want; this.cfg.len = roomLen(cfg, want);
+    this.broadcastRoom(); this.report();
+  }
+  async begin() {                                                                           // başlamadan önce ayar yeniden okunur (yönetici bu arada değiştirmiş olabilir)
+    this.starting = true;
+    try {
+      const cfg = await this.regCfg();
+      if (this.cfg) { this.cfg.course = roomPick(cfg, this.cfg.course); this.cfg.len = roomLen(cfg, this.cfg.course); }
+    } finally { this.starting = false; }
+    if (this.cfg && this.st === 'lobby') this.start();
+  }
   start() {
     this.st = 'count'; this.seed = 1 + Math.floor(Math.random() * 99999); this.finN = 0; this.deadline = 0; this.tgo = Date.now() + 3000;
     for (const p of this.players.values()) { p.fin = null; p.rank = 0; p.c = 0; p.f = 0; }
-    this.all({ t: 'go', in: 3000, course: this.cfg.course, seed: this.seed });
+    this.all({ t: 'go', in: 3000, course: this.cfg.course, len: this.cfg.len, seed: this.seed });
     this.broadcastRoom(); this.report();
     this.after(3000, () => { if (this.st === 'count') { this.st = 'race'; this.t0 = Date.now(); this.broadcastRoom(); this.report(); } });
   }
@@ -374,9 +518,9 @@ export default {
     try {
       if (p === '/health') return json({ ok: true, v: 1 });
       if (p === '/turn') return json(await iceServers(env));
-      if (p === '/ad' || p === '/odalar' || p === '/oda' || /^\/oda\/\d{4,6}$/.test(p)) {
+      if (p === '/ad' || p === '/odalar' || p === '/oda' || p === '/config' || p === '/uyelik' || p.startsWith('/admin/') || /^\/oda\/\d{4,6}$/.test(p)) {
         const r = await stubOf(env.REGISTRY, 'main').fetch(req);
-        return new Response(r.body, { status: r.status, headers: Object.assign({ 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }, CORS) });
+        return new Response(r.body, { status: r.status, headers: Object.assign({ 'content-type': 'application/json; charset=utf-8', 'cache-control': r.headers.get('cache-control') || 'no-store' }, CORS) });
       }
       const m = /^\/ws\/(\d{4,6})$/.exec(p);
       if (m) {

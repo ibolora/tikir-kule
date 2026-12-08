@@ -13,6 +13,8 @@
  *   ALLOW_SANDBOX  (isteğe bağlı)     "0": TestFlight / App Review (Sandbox) abonelikleri reddedilir (varsayılan: kabul)
  *   MAX_CONN       (isteğe bağlı)     bu sunucunun aynı anda açabileceği yayın sayısı, varsayılan 90
  *   DEBUG          (isteğe bağlı)     "1": ilk gelen Euler mesajlarını günlüğe yazar (biçimi görmek için)
+ *   ODA_URL        (isteğe bağlı)     yönetici ücretsiz üyeliğini sormak için oda sunucusu, varsayılan https://tikir-oda.iboloradd.workers.dev
+ *   ODA            (isteğe bağlı)     oda sunucusuna Service binding (varsa ODA_URL yerine bu kullanılır)
  */
 
 const APPLE_ROOT_G3_SHA256 = '63343abfb89a6a03ebb57e9b3f5fa7be7c4f5c756f3017b3a8c488c3653e9179';
@@ -130,6 +132,29 @@ async function verifyJws(jws, env = {}) {
   return { id: String(p.originalTransactionId), exp: Number(p.expiresDate), product: p.productId, env: p.environment || '' };
 }
 globalThis.hamamVerify = verifyJws; // yalnız deneme için
+globalThis.hamamEntitle = (m, env) => entitle(m, env); // yalnız deneme için (aşağıda tanımlı; çağrılınca çözülür)
+
+/* ---------- Yöneticinin verdiği ücretsiz üyelik ----------
+   Oyun sunucusuna (POST /uyelik {pid,tok}) sorulur. Süresiz üyelik de en çok 1 saatlik kiralama verir; istemci düzenli yeniler,
+   üyelik silinirse bağlantı en geç bir saat sonra kapanır. Ayar: ODA_URL (varsayılan canlı oda sunucusu) ya da ODA servis bağlantısı. */
+async function grantOf(pid, tok, env = {}) {
+  pid = String(pid || ''); tok = String(tok || '');
+  if (!pid || !tok || pid.length > 64 || tok.length > 128) throw new Error('kimlik yok');
+  const init = { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pid, tok }) };
+  const res = env.ODA && typeof env.ODA.fetch === 'function'
+    ? await env.ODA.fetch('https://oda/uyelik', init)
+    : await fetch(String(env.ODA_URL || 'https://tikir-oda.iboloradd.workers.dev').replace(/\/+$/, '') + '/uyelik', init);
+  const j = await res.json().catch(() => null);
+  if (!res.ok || !j || !j.ok || !j.grant) throw new Error('üyelik yok');
+  return { id: 'g:' + pid, exp: Number(j.exp) || Date.now() + 3600e3, product: 'grant', env: 'grant' };
+}
+/* Apple belgesi geçerliyse o; değilse yönetici üyeliği */
+async function entitle(m, env) {
+  let err;
+  if (m.jws) { try { return await verifyJws(m.jws, env); } catch (e) { err = e; } }
+  if (m.pid && m.tok) { try { return await grantOf(m.pid, m.tok, env); } catch (e) { err = err || e; } }
+  throw err || new Error('abonelik yok');
+}
 
 /* ---------- Eulerstream mesajını uygulamanın okuduğu düz biçime çevirir ---------- */
 const pick = (...v) => v.find(x => x !== undefined && x !== null && x !== '');
@@ -215,7 +240,7 @@ function session(server, env) {
     let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
     try {
       if (m.t === 'renew' && owner) {
-        const s = await verifyJws(m.jws, env);
+        const s = await entitle(m, env);
         if (s.id === owner) { exp = s.exp; watch(); }
         return;
       }
@@ -223,7 +248,7 @@ function session(server, env) {
       const user = String(m.user || '').replace(/^@+/, '');
       if (!NAME.test(user)) return fail('user', 'Kullanıcı adı geçersiz');
       let sub;
-      try { sub = await verifyJws(m.jws, env); } catch (e) { console.log('abonelik reddedildi:', e.message); return fail('sub', 'Abonelik doğrulanamadı', 4001); }
+      try { sub = await entitle(m, env); } catch (e) { console.log('abonelik reddedildi:', e.message); return fail('sub', 'Abonelik doğrulanamadı', 4001); }
       if (!env.EULER_KEY) return fail('server', 'Sunucu ayarı eksik');
       if (active >= (Number(env.MAX_CONN) || 90)) return fail('busy', 'Sunucu şu an dolu');
       clearTimeout(authTimer);

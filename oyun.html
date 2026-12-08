@@ -742,9 +742,20 @@ function hexRgb(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255
 function mixRgb(a, b, t) { return [Math.round(lerp(a[0], b[0], t)), Math.round(lerp(a[1], b[1], t)), Math.round(lerp(a[2], b[2], t))]; }
 const rgb = c => `rgb(${c[0]},${c[1]},${c[2]})`;
 
+/* Kayıtlar localStorage'da durur. iPhone uygulamasında (WKWebView + özel adres) tarayıcı depolaması uygulama kapanınca silinebiliyor;
+   bu yüzden her yazma uygulamanın kalıcı depolamasına da yedeklenir (TikirNative.mirror), açılışta geri yüklenir (window.__TIKIR_MIRROR). */
 const store = {
-  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* depolama kapalı olabilir */ } }
+  get(k, d) {
+    let v = null;
+    try { v = localStorage.getItem(k); } catch (e) { /* depolama kapalı olabilir */ }
+    if (v == null) { try { const m = window.__TIKIR_MIRROR; if (m && m[k] != null) v = m[k]; } catch (e) { /* geç */ } }
+    try { return v ? JSON.parse(v) : d; } catch (e) { return d; }
+  },
+  set(k, v) {
+    let s; try { s = JSON.stringify(v); } catch (e) { return; }
+    try { localStorage.setItem(k, s); } catch (e) { /* depolama kapalı olabilir */ }
+    try { if (window.__TIKIR_MIRROR) window.__TIKIR_MIRROR[k] = s; const n = window.TikirNative; if (n && n.mirror) n.mirror(k, s); } catch (e) { /* geç */ }
+  }
 };
 
 /* Türkiye saatine göre gün anahtarı (günlük sıralama gece yarısı sıfırlanır) */
@@ -897,11 +908,48 @@ const Snd = {
 };
 Snd.watch();
 
+/* ---- 15-config.js ---- */
+/* ===== Yönetim panelinden gelen oyun ayarı: parkur sayısı, tuş sayısı (uzunluk), odalarda seçilebilen parkurlar =====
+   Ayar sunucudan (GET /config) okunur ve cihazda saklanır; internet yokken son bilinen ayar kullanılır.
+   Hiç ayar yoksa eski davranış: 100 parkur × 150 tuş, odada hepsi serbest. */
+const CFG_KEY = 'tikirkule.cfg.v1';
+const CFG_LIM = { cMin: 10, cMax: 500, lMin: 20, lMax: 600, cDef: 100, lDef: 150 };
+const CFG = { rev: 0, courses: CFG_LIM.cDef, len: CFG_LIM.lDef, lenBy: {}, room: { allow: null, len: 0, lenBy: {} } };
+
+/* sunucudaki cleanCfg ile aynı kurallar */
+function cfgClean(x) {
+  const o = x && typeof x === 'object' ? x : {};
+  const int = (v, lo, hi, d) => { v = Math.round(Number(v)); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; };
+  const courses = int(o.courses, CFG_LIM.cMin, CFG_LIM.cMax, CFG_LIM.cDef), len = int(o.len, CFG_LIM.lMin, CFG_LIM.lMax, CFG_LIM.lDef);
+  const by = src => {
+    const out = {};
+    if (src && typeof src === 'object') for (const k of Object.keys(src)) { const i = Number(k), v = Math.round(Number(src[k])); if (Number.isInteger(i) && i >= 0 && i < courses && Number.isFinite(v) && v >= CFG_LIM.lMin && v <= CFG_LIM.lMax) out[i] = v; }
+    return out;
+  };
+  const r = o.room && typeof o.room === 'object' ? o.room : {};
+  let allow = null;
+  if (Array.isArray(r.allow)) { const a = [...new Set(r.allow.map(Number).filter(i => Number.isInteger(i) && i >= 0 && i < courses))].sort((p, q) => p - q); if (a.length && a.length < courses) allow = a; }
+  return { rev: o.rev | 0, courses, len, lenBy: by(o.lenBy), room: { allow, len: r.len ? int(r.len, CFG_LIM.lMin, CFG_LIM.lMax, 0) : 0, lenBy: by(r.lenBy) } };
+}
+{ const c = store.get(CFG_KEY, null); if (c) Object.assign(CFG, cfgClean(c)); }
+
+const cfgRoomOk = c => c >= 0 && c < CFG.courses && (!CFG.room.allow || CFG.room.allow.includes(c));
+/* odada yasak parkur istenirse sıradaki izinli parkur (yoksa sonuncusu) */
+function cfgRoomPick(want) {
+  const c = Math.max(0, Math.min(CFG.courses - 1, want | 0));
+  if (cfgRoomOk(c)) return c;
+  const a = CFG.room.allow || [0], nx = a.find(i => i >= c);
+  return nx != null ? nx : a[a.length - 1];
+}
+/* oda lobisinde ileri / geri: yalnız izinli parkurlar; yoksa null */
+function cfgRoomNext(c, d) { for (let i = c + d; i >= 0 && i < CFG.courses; i += d) if (cfgRoomOk(i)) return i; return null; }
+
 /* ---- 20-courses.js ---- */
-/* ===== Parkurlar: 100 parkur × 150 basamak. Her parkur sabit tohumla üretilir; sayı büyüdükçe zorlaşır ===== */
+/* ===== Parkurlar: varsayılan 100 parkur × 150 basamak (yönetim panelinden değişir, bkz. 15-config.js). Her parkur sabit tohumla üretilir; sayı büyüdükçe zorlaşır ===== */
 const U = 1.24;                          // 1u'luk bir klavye tuşunun genişliği
 const KEYH = 0.5, STEMH = 0.45, THICK = KEYH + STEMH;   // tuş + gövde yüksekliği (çarpışma kalınlığı)
-const COURSE_COUNT = 100, COURSE_N = 150;
+let COURSE_COUNT = CFG.courses;
+const courseLen = i => CFG.lenBy[i] || CFG.len;
 
 const THEMES = [
   { id: 'mavi', name: 'Mavi Switch', emoji: '🔵', hue: [188, 238], sat: 72, bg: ['#06122a', '#23206b'], accent: '#4dd2ff', snd: { click: 3800, clack: 1300, thock: 170 } },
@@ -922,9 +970,12 @@ function makeDef(i) {
   const th = THEMES[i % THEMES.length], tier = Math.floor(i / THEMES.length), rr = rng(i * 7717 + 31);
   const flavor = i < 3 ? 'dengeli' : FLAVORS[Math.floor(rr() * FLAVORS.length)];
   const t0 = 0.28 + rr() * 0.12, t2 = 0.28 + rr() * 0.12;
-  return Object.assign({}, th, { idx: i, name: th.name + ' ' + ROMAN[tier], N: COURSE_N, d: i / (COURSE_COUNT - 1), flavor, turn: [t0, 1 - t0 - t2, t2] });
+  return Object.assign({}, th, { idx: i, name: th.name + ' ' + (ROMAN[tier] || (tier + 1)), N: courseLen(i), d: Math.min(1, i / 99), flavor, turn: [t0, 1 - t0 - t2, t2] });   // zorluk ilk 100 parkurda artar, sonrası en zor seviyede kalır
 }
-const COURSES = Array.from({ length: COURSE_COUNT }, (_, i) => makeDef(i));
+const COURSES = [];
+/* ayar (parkur sayısı / uzunluk) değişince çağrılır; yeni sayı ve uzunluklarla listeyi yeniden kurar */
+function rebuildCourses() { COURSE_COUNT = CFG.courses; COURSES.length = 0; for (let i = 0; i < COURSE_COUNT; i++) COURSES.push(makeDef(i)); }
+rebuildCourses();
 
 const LEGENDS = 'QWERTYUIOPASDFGHJKLZXCVBNM1234567890'.split('');
 const KROWS = ['1234567890', 'QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM'];              // gerçek klavye sırası
@@ -995,9 +1046,9 @@ function courseParams(d) {
   return { gap: [0.8 + 0.7 * d, 1.7 + 0.9 * d], rise: [0.18 + 0.1 * d, 0.4 + 0.3 * d], size: 1.12 - 0.2 * d, angle: 38 + 20 * d };
 }
 
-function buildCourse(ci, seed) {
+function buildCourse(ci, seed, len) {                                       // len: oda gibi dışarıdan verilen uzunluk (yoksa parkurun kendi uzunluğu)
   const lap = Math.floor(ci / COURSE_COUNT), def = COURSES[((ci % COURSE_COUNT) + COURSE_COUNT) % COURSE_COUNT];
-  const d = Math.min(1, def.d + lap * 0.08), N = def.N, r = rng(seed * 7919 + def.idx * 104729 + 13), prm = courseParams(d);
+  const d = Math.min(1, def.d + lap * 0.08), N = len > 0 ? len | 0 : def.N, r = rng(seed * 7919 + def.idx * 104729 + 13), prm = courseParams(d);
   const unit = U * prm.size, lim = 12, fl = def.flavor;
   const pl = [];
   const start = makePlat(0, 0, 0, 0, 2.8, 2.0, [{ dx: 0, dz: 0, hw: 2.7, hd: 1.9, label: 'START' }], 'start', 210, 30, 62);
@@ -1989,10 +2040,10 @@ function placeOn(i) {
   P.x = tmpB.x; P.y = tmpB.y; P.z = tmpB.z; P.vx = P.vy = P.vz = 0; P.ground = true; P.stand = i; P.coyote = 0.12; P.jbuf = 0; P.scale = 1; P.yaw = 0; P.pitch = 0; P.stun = 0; P.inv = i === 0 ? 0 : 1.2; P.key = null;
   G.cur = i;
 }
-function loadCourse(ci, seed) {
+function loadCourse(ci, seed, len) {
   G.ci = Math.max(0, ci | 0);
   G.seed = seed != null ? seed : 1 + Math.floor(G.ci / COURSE_COUNT);
-  const C = buildCourse(G.ci, G.seed);
+  const C = buildCourse(G.ci, G.seed, len);
   G.course = C; G.pl = C.pl; G.N = C.N; G.crumbles = C.pl.filter(p => p.kind === 'crumble');
   G.script = null; G.lock = 0; G.marks = []; G.queue.length = 0; G.later.length = 0; G.cd = 0; G.cdShown = 0; G.squash = 0; G.mood = 0; G.cur = 0; G.maxCur = 0; G.progT = G.t;
   updateMovers();
@@ -2578,7 +2629,7 @@ const TT = {
   logLine(s) { this.log.unshift(new Date().toLocaleTimeString('tr-TR') + '  ' + s); this.log.length = Math.min(this.log.length, 14); UI.ttLog(); },
   setStatus(s, ok) { this.status = s; this.ok = !!ok; UI.ttStatus(); },
   native() { return !!window.TikirNative; },
-  unlocked() { try { const n = window.TikirNative; return !(n && typeof n.tiktokUnlocked === 'function') || !!n.tiktokUnlocked(); } catch (e) { return true; } },
+  unlocked() { try { const n = window.TikirNative; return !(n && typeof n.tiktokUnlocked === 'function') || !!n.tiktokUnlocked() || GRANT.on; } catch (e) { return true; } },   // Apple aboneliği ya da yöneticinin verdiği ücretsiz üyelik
   mode() { return this.native() ? 'relay' : (save.tt.mode === 'euler' ? 'euler' : 'tikfinity'); },
   relayUser() { const u = String(save.tt.user || '').replace(/^@+/, '').trim(); return /^[A-Za-z0-9._]{2,24}$/.test(u) ? u : ''; },
   port() { const p = parseInt(save.tt.port, 10); return p > 0 && p < 65536 ? p : 21213; },
@@ -2604,7 +2655,7 @@ const TT = {
     let ws;
     try { ws = new WebSocket(String(N.relay || '').replace(/\/+$/, '') + '/live'); } catch (e) { this.setStatus('Bağlantı kurulamadı: ' + (e.message || e), false); return; }
     this.ws = ws; ws.slow = false; ws.fatal = false; ws.note = ''; ws.ready = false;
-    ws.onopen = () => { try { ws.send(JSON.stringify({ t: 'auth', v: 1, user, jws: String(N.jws ? N.jws() : '') })); } catch (e) { /* kapandı */ } };
+    ws.onopen = () => { try { ws.send(JSON.stringify(Object.assign({ t: 'auth', v: 1, user }, this.proof()))); } catch (e) { /* kapandı */ } };
     ws.onmessage = ev => {
       let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
       if (m.t === 'ready') { this.retry = 0; ws.ready = true; this.setStatus('Bağlı: ' + who + ' — hediyeler dinleniyor', true); this.logLine('bağlandı (yayın sunucusu)'); }
@@ -2632,11 +2683,18 @@ const TT = {
     else if (c === 'busy') { ws.slow = true; ws.note = 'Sunucu dolu'; }
     else ws.note = msg || 'Koptu';
   },
+  /* yayın sunucusuna kanıt: Apple abonelik belgesi (varsa) ve ücretsiz üyelik için kimlik + anahtar */
+  proof() {
+    const N = window.TikirNative, o = { jws: String(N && N.jws ? N.jws() : '') };
+    if (GRANT.on && save.pid && save.tok) { o.pid = save.pid; o.tok = save.tok; }
+    return o;
+  },
+  renew() { if (this.ws && this.ws.ready) { try { this.ws.send(JSON.stringify(Object.assign({ t: 'renew' }, this.proof()))); } catch (e) { /* geç */ } } },
   /* iOS sarmalayıcı abonelik durumu değişince çağırır (aç/kapa, yenileme) */
   onSub(s) {
     if (this.mode() !== 'relay') return;
-    if (s && s.active) {
-      if (this.ws && this.ws.ready) { try { this.ws.send(JSON.stringify({ t: 'renew', jws: String(window.TikirNative.jws()) })); } catch (e) { /* geç */ } }
+    if ((s && s.active) || GRANT.on) {
+      this.renew();
       if (this.resume && !this.want) { this.resume = false; this.connect(); }
       if (!this.autoDone) { this.autoDone = true; this.autoStart(); }
     } else {
@@ -2770,6 +2828,24 @@ function onGift(user, giftName, count, giftId, pic) {
   UI.feed(g);
   enqueueGift(g);
 }
+
+/* ===== Yöneticinin verdiği ücretsiz yayın üyeliği (yalnız iPhone uygulamasında anlamlı) =====
+   Sunucu (POST /uyelik) kimlik + anahtarla sorulur. Süresiz üyelikte yayın sunucusu 1 saatlik kiralama verir; bu yüzden
+   düzenli yenilenir (üyelik silinirse en geç bir saat içinde yayın bağlantısı kapanır). */
+const GRANT = {
+  on: false, until: 0, last: 0, timer: 0,
+  async check(force) {
+    if (!window.TikirNative || !save.pid || !save.tok) return;
+    const now = Date.now(); if (!force && now - this.last < 60e3) return; this.last = now;
+    const r = await NET.api('POST', '/uyelik', { pid: save.pid, tok: save.tok });
+    if (r.net || r.s !== 200 || !r.j || !r.j.ok) return;                         // ağ yok: eski durum kalır
+    const was = this.on; this.on = !!r.j.grant; this.until = r.j.until | 0;
+    if (this.on && !this.timer) this.timer = setInterval(() => this.check(true), 20 * 60e3);
+    if (!this.on && this.timer) { clearInterval(this.timer); this.timer = 0; }
+    if (this.on !== was) { try { refreshSub(); } catch (e) { /* geç */ } let st = {}; try { st = window.TikirNative.state ? window.TikirNative.state() : {}; } catch (e) { /* geç */ } TT.onSub(st); }
+    else if (this.on) TT.renew();
+  }
+};
 
 /* ---- 70-ui.js ---- */
 /* ===== Arayüz: HUD, menü, ayarlar, giriş (klavye / fare / dokunmatik) ===== */
@@ -3045,8 +3121,9 @@ function refreshSub() {
   const N = window.TikirNative; if (!N) return;
   const st = N.state ? N.state() : {}, box = $('#subState');
   const dt = st.exp ? new Date(st.exp).toLocaleDateString('tr-TR') : '';
-  box.textContent = st.active ? '✅ Abonelik etkin' + (dt ? ' · bitiş/yenileme: ' + dt : '') : (st.known === false ? 'Abonelik durumu kontrol ediliyor…' : '🔒 Abonelik yok · TikTok bağlantısı kapalı' + (st.price ? ' · ' + st.price + ' / ' + (st.period || 'ay') : ''));
-  $('#btnSub').classList.toggle('hidden', !!st.active); $('#btnSub').textContent = '⭐ Abone ol' + (st.price ? ' · ' + st.price + ' / ' + (st.period || 'ay') : '');
+  const gr = !st.active && typeof GRANT !== 'undefined' && GRANT.on, gdt = gr && GRANT.until ? new Date(GRANT.until).toLocaleDateString('tr-TR') : '';
+  box.textContent = st.active ? '✅ Abonelik etkin' + (dt ? ' · bitiş/yenileme: ' + dt : '') : gr ? '🎁 Ücretsiz üyelik etkin' + (gdt ? ' · bitiş: ' + gdt : ' · süresiz') : (st.known === false ? 'Abonelik durumu kontrol ediliyor…' : '🔒 Abonelik yok · TikTok bağlantısı kapalı' + (st.price ? ' · ' + st.price + ' / ' + (st.period || 'ay') : ''));
+  $('#btnSub').classList.toggle('hidden', !!st.active || gr); $('#btnSub').textContent = '⭐ Abone ol' + (st.price ? ' · ' + st.price + ' / ' + (st.period || 'ay') : '');
   $('#btnSubManage').classList.toggle('hidden', !st.active);
   if (st.note) box.textContent += ' — ' + st.note;
   UI.ttStatus();
@@ -3341,6 +3418,7 @@ const Friends = {
 
   /* ---- açık odalar ---- */
   async refresh() {
+    CfgNet.fetch();                                                                   // odada izinli parkurlar güncel olsun
     const r = await NET.rooms(), ul = $('#roomList');
     if (r.net || r.s !== 200) { this.note(r.net ? 'Sunucuya ulaşılamıyor. İnternet bağlantını kontrol et.' : 'Sunucu şu an cevap vermiyor.', 'err'); this.rooms = []; this.renderList(); return; }
     if ($('#frNote').classList.contains('err')) this.note('');
@@ -3352,7 +3430,7 @@ const Friends = {
     this.rooms.forEach(r => {
       const full = r.n >= r.max, run = r.st !== 'lobby', li = el('li', full ? 'full' : run ? 'run' : '');
       li.appendChild(el('span', 'no', r.id));
-      const who = el('div', 'who'); who.appendChild(el('b', '', r.host || 'Oda')); const c = COURSES[(r.course | 0) % COURSE_COUNT]; who.appendChild(el('small', '', c.emoji + ' Parkur ' + ((r.course | 0) % COURSE_COUNT + 1) + ' · ' + c.name)); li.appendChild(who);
+      const who = el('div', 'who'); who.appendChild(el('b', '', r.host || 'Oda')); cfgNeed((r.course | 0) + 1); const c = COURSES[(r.course | 0) % COURSE_COUNT]; who.appendChild(el('small', '', c.emoji + ' Parkur ' + ((r.course | 0) % COURSE_COUNT + 1) + ' · ' + c.name)); li.appendChild(who);
       li.appendChild(el('span', 'cnt', '👥 ' + r.n + '/' + r.max));
       if (r.lock) li.appendChild(el('span', 'pill', '🔒'));
       li.appendChild(el('span', 'pill ' + (run ? 'race' : 'go'), run ? 'Yarışta' : full ? 'Dolu' : 'Bekliyor'));
@@ -3399,7 +3477,7 @@ const Friends = {
   async mkGo() {
     const m = $('#mkMsg'), btn = $('#btnMkGo'); btn.disabled = true; m.textContent = 'Oda kuruluyor…'; m.className = 'note';
     const pass = $('#mkPass').value.trim().slice(0, 12);
-    const r = await NET.create({ pass, max: this.mkMax, pub: $('#mkPub').checked, course: Math.min(COURSE_COUNT - 1, (save.course | 0) % COURSE_COUNT) });
+    const r = await NET.create({ pass, max: this.mkMax, pub: $('#mkPub').checked, course: cfgRoomPick((save.course | 0) % COURSE_COUNT) });
     btn.disabled = false;
     if (r.net) { m.textContent = 'Sunucuya ulaşılamadı'; m.className = 'note err'; return; }
     if (r.s === 200 && r.j.ok) { const j = await NET.connect(r.j.id, pass); if (j.ok) { if (pass) this.lastPass[r.j.id] = pass; closeSheets(); this.show('friends'); toast('Oda kuruldu: ' + r.j.id); } else { m.textContent = JOIN_ERR[j.c] || 'Odaya girilemedi'; m.className = 'note err'; } return; }
@@ -3419,7 +3497,7 @@ const Friends = {
   left(msg) { Race.cleanup(); $('#rconn').classList.add('hidden'); this.badge(); if (G.state !== 'menu') toMenu(); this.show(this.page === 'friends' || curPage === 'friends' ? 'friends' : this.page); if (msg) toast(msg); },
   course(d) {
     const rm = NET.room; if (!rm || rm.host !== NET.you || rm.st !== 'lobby') return;
-    NET.send({ t: 'set', course: Math.max(0, Math.min(COURSE_COUNT - 1, (rm.course | 0) + d)) });
+    const to = cfgRoomNext(rm.course | 0, d); if (to != null) NET.send({ t: 'set', course: to });         // yalnız odada izinli parkurlar
   },
   renderRoom() {
     const rm = NET.room; if (!rm) return;
@@ -3441,9 +3519,10 @@ const Friends = {
       if (host && lobby && p.pid !== NET.you) { const k = el('button', 'kk', '✕'); k.title = 'Odadan at'; k.onclick = () => { NET.send({ t: 'kick', pid: p.pid }); }; li.appendChild(k); }
       ul.appendChild(li);
     }
+    cfgNeed((rm.course | 0) + 1);
     const ci = (rm.course | 0) % COURSE_COUNT, c = COURSES[ci];
-    $('#rmEmo').textContent = c.emoji; $('#rmName').textContent = c.name; $('#rmNum').textContent = 'PARKUR ' + (ci + 1) + '/' + COURSE_COUNT;
-    $('#rmPrev').disabled = !host || !lobby || ci <= 0; $('#rmNext').disabled = !host || !lobby || ci >= COURSE_COUNT - 1; $('#rmCourse').style.opacity = host ? 1 : 0.75;
+    $('#rmEmo').textContent = c.emoji; $('#rmName').textContent = c.name; $('#rmNum').textContent = 'PARKUR ' + (ci + 1) + '/' + COURSE_COUNT + (rm.len ? ' · ' + rm.len + ' tuş' : '');
+    $('#rmPrev').disabled = !host || !lobby || cfgRoomNext(ci, -1) == null; $('#rmNext').disabled = !host || !lobby || cfgRoomNext(ci, 1) == null; $('#rmCourse').style.opacity = host ? 1 : 0.75;
     const sb = $('#btnRoomStart'); sb.classList.toggle('hidden', !host); sb.disabled = !lobby; sb.querySelector('span').textContent = lobby ? 'BAŞLAT' + (n > 1 ? ' · ' + n + ' kişi' : '') : 'YARIŞ SÜRÜYOR';
     const rr = NET.lastRes; $('#rmRes').classList.toggle('hidden', !rr); if (rr) renderRes($('#rmResList'), rr, 0);
     this.badge();
@@ -3489,7 +3568,8 @@ const Race = {
     closeSheets(); $('#settings').classList.add('hidden'); $('#gate').classList.add('hidden');
     $('#menu').classList.add('hidden'); $('#hud').classList.remove('hidden');
     G.sessionWins = 0; G.forceBot = false; G.queue.length = 0;
-    loadCourse(clamp(m.course | 0, 0, COURSE_COUNT - 1), m.seed | 0);
+    cfgNeed((m.course | 0) + 1);                                                  // sunucudaki sayı bizimkinden büyükse (ayar henüz gelmediyse) listeyi büyüt
+    loadCourse(clamp(m.course | 0, 0, COURSE_COUNT - 1), m.seed | 0, m.len | 0);   // oda uzunluğunu sunucu söyler: herkes aynı kuleyi kurar
     const me = NET.room.players.find(p => p.pid === NET.you) || { slot: 0 }; this.slot = me.slot; this.N = G.N;
     const P = G.P; P.x += ((me.slot % 5) - 2) * 0.95; P.z += me.slot < 5 ? -0.15 : 0.7;     // başlangıç tuşunda yan yana dizil
     G.state = 'play'; G.fade = 0; G.fadeDir = 0; G.script = null;
@@ -3589,6 +3669,26 @@ const Race = {
     document.body.classList.remove('inroom'); $('#rres').classList.add('hidden'); $('#rcd').className = ''; UI.hideWin(); $('#rboard').textContent = ''; $('#rconn').classList.add('hidden');
   },
   abort() { if (this.on) { this.cleanup(); if (G.state !== 'menu') toMenu(); } }
+};
+
+/* ---------- oyun ayarı: sunucudan oku, değişmişse uygula ---------- */
+/* parkur sayısı gerçek ayardan küçükse (sunucu daha yeni bir ayarla yarış açtıysa) geçici olarak büyütür; kaydedilmez */
+function cfgNeed(n) { if (n > CFG.courses && n <= CFG_LIM.cMax) { CFG.courses = n; rebuildCourses(); } }
+function cfgApply(x, keep) {
+  Object.assign(CFG, cfgClean(x)); rebuildCourses(); if (keep) store.set(CFG_KEY, CFG);
+  try { refreshCourseLabel(); } catch (e) { /* menü henüz yok */ }
+  if (G.state === 'menu' && !NET.room) { try { loadCourse(save.course || 0); } catch (e) { /* geç */ } }
+  try { Friends.renderRoomIfVisible(); } catch (e) { /* geç */ }
+}
+const CfgNet = {
+  t: 0,
+  async fetch(force) {
+    const now = Date.now(); if (!force && now - this.t < 30e3) return; this.t = now;
+    try {
+      const r = await NET.api('GET', '/config'); if (r.s !== 200 || !r.j || !r.j.ok) return;
+      const nx = cfgClean(r.j); if (JSON.stringify(nx) !== JSON.stringify(CFG)) cfgApply(nx, true);
+    } catch (e) { /* internet yok: son bilinen ayar */ }
+  }
 };
 
 /* ---- 85-voice.js ---- */
@@ -3854,6 +3954,9 @@ loadCourse(save.course || 0);
 initUI();
 refreshLB();
 TT.autoStart();
+if (window.TikirNative) persist();   // iPhone: mevcut kayıt yedeğe de yazılsın (ilk açılışta yedek boş olabilir)
+CfgNet.fetch(true);                       // yönetim panelinden gelen güncel ayar
+GRANT.check(true);                         // (iPhone) yöneticinin verdiği ücretsiz yayın üyeliği var mı
 
 let lastTs = performance.now();
 function frame(ts) {
