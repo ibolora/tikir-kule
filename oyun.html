@@ -416,6 +416,8 @@ body.inroom #rboard{display:flex}
 .vcb.mic:not(.on),.vcl.mic:not(.on){color:#9aa3d6}
 .vcb.on,.vcl.on{color:#fff;background:linear-gradient(180deg,#2fd27f,#16a35a);border-color:rgba(255,255,255,.55);box-shadow:0 0 0 0 rgba(47,210,127,.6)}
 .vcb.on.talk,.vcl.on.talk{animation:vcpulse .9s ease-out infinite}
+.vcb.wait,.vcl.wait{animation:vcwait .7s ease-in-out infinite alternate;color:#fff;border-color:rgba(255,255,255,.5)}
+@keyframes vcwait{from{opacity:.55}to{opacity:1}}
 .vcb.ear.off,.vcl.ear.off{color:#9aa3d6;background:rgba(10,14,36,.7)}
 @keyframes vcpulse{0%{box-shadow:0 0 0 0 rgba(47,210,127,.75)}100%{box-shadow:0 0 0 12px rgba(47,210,127,0)}}
 body:not(.inroom) #hudRight .rowb.vc{display:none}
@@ -3608,7 +3610,11 @@ const Voice = {
     if (!navigator.mediaDevices) return window.isSecureContext === false ? 'Mikrofon bu bağlantıda kullanılamıyor (güvenli bağlantı gerekli)' : 'Mikrofon bulunamadı';
     return 'Mikrofon kullanılamıyor';
   },
-  native(on) { try { if (window.TikirNative && window.TikirNative.voice) window.TikirNative.voice(!!on); } catch (e) { /* uygulama dışı */ } },
+  // iPhone uygulamasında ses oturumu mikrofonlu / mikrofonsuz hâle gelir; bitince söz yerine gelir (en çok 2,5 sn beklenir). Tarayıcıda anında biter.
+  native(on) {
+    const N = window.TikirNative; if (!N || !N.voice) return Promise.resolve();
+    try { return Promise.race([Promise.resolve(N.voice(!!on)), new Promise(r => setTimeout(r, 2500))]).catch(() => { /* geç */ }); } catch (e) { return Promise.resolve(); }
+  },
   // iPhone uygulamasında mikrofon iznini önce uygulamanın kendisi ister; sonucu bekleriz ('granted' | 'denied' | 'unknown'). Tarayıcıda yoktur.
   askNative() {
     const N = window.TikirNative;
@@ -3737,14 +3743,14 @@ const Voice = {
 
   /* ---- mikrofon ---- */
   async toggleMic() {
-    if (this.busy) return; this.busy = true;
+    if (this.busy) return; this.busy = true; this.ui();                           // düğme hemen "bekliyor" görünür
     try {
       if (this.mic) { this.micOff(true); return; }
       if (!NET.room) { toast('Önce bir odaya gir'); return; }
       if (!this.ok()) { toast(this.why()); return; }
       const perm = await this.askNative();
       if (perm === 'denied') { toast('Mikrofon izni kapalı (Ayarlar > Tıkır Kule > Mikrofon)'); return; }
-      this.native(true);                                                           // ses oturumu mikrofonlu hâle gelsin (iPhone)
+      await this.native(true);                                                     // ses oturumu mikrofonlu hâle gelsin (iPhone); bitmeden mikrofon açılmaz
       const want = { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false };
       let s;
       try { s = await navigator.mediaDevices.getUserMedia(want); }
@@ -3771,7 +3777,8 @@ const Voice = {
     try { if (this.meAn) { this.meAn.disconnect(); this.meAn = null; } } catch (e) { /* geç */ }
     for (const P of this.peers.values()) if (P.tr) P.tr.sender.replaceTrack(null).catch(() => { /* geç */ });
     if (this.stream) { this.stream.getTracks().forEach(t => { t.onended = null; try { t.stop(); } catch (e) { /* geç */ } }); }
-    this.stream = null; this.track = null; this.native(false);
+    this.stream = null; this.track = null;
+    setTimeout(() => { if (!this.mic) this.native(false); }, 400);                // mikrofon tamamen kapandıktan sonra ses oturumu yalnız çalmaya döner
     if (notify) { NET.send({ t: 'vc', on: false }); toast('Mikrofon kapalı'); }
     this.sync(); this.paint();
   },
@@ -3824,7 +3831,7 @@ const Voice = {
   /* ---- düğmeler ---- */
   ui() {
     const inRoom = !!NET.room;
-    for (const id of ['btnVcMic', 'btnVcMicL']) { const b = $('#' + id); if (!b) continue; b.classList.toggle('on', this.mic); b.classList.toggle('talk', this.mic && this.meTalk); b.setAttribute('aria-pressed', this.mic ? 'true' : 'false'); b.title = this.mic ? 'Mikrofonu kapat' : 'Mikrofonu aç'; }
+    for (const id of ['btnVcMic', 'btnVcMicL']) { const b = $('#' + id); if (!b) continue; b.classList.toggle('on', this.mic); b.classList.toggle('wait', this.busy); b.classList.toggle('talk', this.mic && this.meTalk); b.setAttribute('aria-pressed', this.mic ? 'true' : 'false'); b.title = this.mic ? 'Mikrofonu kapat' : 'Mikrofonu aç'; }
     for (const id of ['btnVcEar', 'btnVcEarL']) { const b = $('#' + id); if (!b) continue; b.classList.toggle('off', !this.hear); b.setAttribute('aria-pressed', this.hear ? 'false' : 'true'); b.title = this.hear ? 'Diğerlerinin sesini kapat' : 'Diğerlerinin sesini aç'; }
     const t = $('#vcState'); if (t) t.textContent = !inRoom ? '' : this.mic ? 'Mikrofon açık' : 'Mikrofon kapalı';
     const e = $('#vcEarState'); if (e) e.textContent = this.hear ? 'Sesler açık' : 'Sesler kapalı';
