@@ -16,7 +16,9 @@
  *   WebSocket: {t:'sig',to,d} sesli sohbet sinyali (aynı odadaki oyuncuya aktarılır), {t:'vc',on} mikrofon durumu
  *   GET  /config                          -> oyun ayarları (parkur sayısı, uzunluklar, odada izinli parkurlar)   [herkese açık]
  *   POST /uyelik {pid,tok}                -> { ok, grant, exp, until }   yöneticinin verdiği ücretsiz yayın üyeliği var mı (oyun + yayın aktarması sorar)
- *   /admin/*  (Authorization: Bearer <yönetici şifresi>)   yönetim paneli: ping, config (GET/POST), kullanici?q=, uyelikler, uyelik, uyelik-sil, sifre
+ *   /admin/*  (Authorization: Bearer <yönetici şifresi>)   yönetim paneli: ping, config (GET/POST), kullanici?q=, uyelikler, uyelik, uyelik-sil, ad-sil, sifre
+ *   POST /bildirim/kayit {dev,on,pid?,tok?} -> { ok }   telefonun bildirim (APNs) anahtarını kaydeder / siler (oyun kendisi çağırır)
+ *   /admin/bildirim (GET durum) · /admin/bildirim/ayar (POST: Key ID, Team ID, .p8) · /admin/bildirim/gonder (POST: başlık, metin, isteğe bağlı kullanıcı adı) · /admin/bildirim/iptal
  *
  * Kurulum: bu depo Cloudflare'e bağlıdır (Workers Builds); wrangler.jsonc Durable Object sınıflarını ve göçü (migration) tanımlar.
  */
@@ -87,11 +89,31 @@ const ADMIN_SALT = '9fd5800d7ff461f2', ADMIN_HASH = 'ffb09b4d7e9fbf6e85dc4d79ff2
 const sha256hex = async str => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str)))].map(x => x.toString(16).padStart(2, '0')).join('');
 const HOUR = 3600e3, LEASE = HOUR;                     // süresiz üyelikte yayın aktarmasına verilen kiralama süresi (iptal en geç bu kadar sürede işler)
 
+/* ---------- bildirimler (Apple APNs) ----------
+ * Telefon anahtarları d:<anahtar> -> { pid, at } olarak durur. Gönderim: ES256 imzalı JWT (Key ID + Team ID + .p8) ile api.push.apple.com'a HTTP/2 POST.
+ * .p8 gizli anahtarı yalnız Durable Object depolamasına yazılır, hiçbir uç onu geri vermez. Toplu gönderim küçük parçalar halinde alarm ile sürer. */
+const APNS_TOPIC = 'com.tikirkule.oyun', APNS_URL = 'https://api.push.apple.com';
+const DEV_RE = /^[0-9a-f]{64,200}$/;
+const PUSH_BATCH = 24, PUSH_GAP = 1000, PUSH_TITLE = 60, PUSH_BODY = 240, PUSH_HIST = 15;
+const b64u = u8 => { let s = ''; for (const x of u8) s += String.fromCharCode(x); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+const b64uStr = s => b64u(new TextEncoder().encode(s));
+async function importP8(pem) {
+  const b = String(pem).replace(/-----[^-]+-----/g, '').replace(/\s+/g, '');
+  if (b.length < 60 || !/^[A-Za-z0-9+/=]+$/.test(b)) throw new Error('p8');
+  const bin = atob(b), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return crypto.subtle.importKey('pkcs8', u, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+}
+const cleanTxt = (v, n) => Array.from(String(v == null ? '' : v).replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ').trim()).slice(0, n).join('').trim();
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const PUSH_GONE = new Set(['Unregistered', 'BadDeviceToken', 'DeviceTokenNotForTopic']);          // bu anahtar artık geçersiz: silinir
+const PUSH_FATAL = new Set(['InvalidProviderToken', 'ExpiredProviderToken', 'MissingProviderToken', 'BadCertificate', 'BadCertificateEnvironment', 'Forbidden', 'BadTopic', 'TopicDisallowed', 'MissingTopic', 'TooManyProviderTokenUpdates']);   // ayar hatası: gönderim durur
+const pubJob = j => { const o = Object.assign({}, j); delete o.tokens; delete o.cur; return o; };
+
 /* ============================================================
  *  Registry: adlar + açık oda listesi (tek örnek: "main")
  * ============================================================ */
 export class Registry extends DurableObject {
-  constructor(ctx, env) { super(ctx, env); this.rooms = new Map(); this.fails = new Map(); this._cfg = null; this._cfgAt = 0; }
+  constructor(ctx, env) { super(ctx, env); this.rooms = new Map(); this.fails = new Map(); this.regs = new Map(); this._cfg = null; this._cfgAt = 0; this._jwt = null; this.busy = false; }
 
   async fetch(req) {
     const url = new URL(req.url), p = url.pathname, m = req.method;
@@ -102,6 +124,7 @@ export class Registry extends DurableObject {
       if (p === '/config' && m === 'GET') return json(Object.assign({ ok: true }, await this.cfg()), 200, { 'cache-control': 'public, max-age=20' });
       if (p === '/_cfg' && m === 'POST') return json(Object.assign({ ok: true }, await this.cfg()));                 // yalnız Room nesnesi çağırır
       if (p === '/uyelik' && m === 'POST') return this.grantCheck(await readJson(req));
+      if (p === '/bildirim/kayit' && m === 'POST') return this.devReg(await readJson(req), req);
       if (p.startsWith('/admin/')) return this.admin(req, p, m, url);
       if (p === '/oda' && m === 'POST') return this.create(await readJson(req));
       const r = /^\/oda\/(\d{4,6})$/.exec(p); if (r && m === 'GET') return this.info(r[1]);
@@ -130,6 +153,147 @@ export class Registry extends DurableObject {
     if (!g) return json({ ok: true, grant: false });
     if (g.exp && g.exp <= now) { await st.delete('g:' + b.pid); return json({ ok: true, grant: false }); }
     return json({ ok: true, grant: true, until: g.exp || 0, exp: Math.min(g.exp || Infinity, now + LEASE) });
+  }
+
+  /* ---- bildirimler ---- */
+  /* Oyun, bildirimleri açınca / her açılışta telefonun APNs anahtarını yollar; kapatınca on:false ile siler. pid+tok doğruysa anahtar oyuncu adına bağlanır (tek kişiye deneme gönderimi için). */
+  async devReg(b, req) {
+    const dev = String(b && b.dev || '').toLowerCase();
+    if (!DEV_RE.test(dev)) return json({ error: 'dev' }, 400);
+    const ip = (req && req.headers.get('cf-connecting-ip')) || 'x', now = Date.now(), r = this.regs.get(ip);
+    if (r && now - r.t < 10 * 60e3) { if (r.n >= 40) return json({ error: 'slow' }, 429); r.n++; } else this.regs.set(ip, { n: 1, t: now });
+    if (this.regs.size > 2000) this.regs.clear();
+    const st = this.ctx.storage;
+    if (b.on === false) { await st.delete('d:' + dev); return json({ ok: true, on: false }); }
+    let pid = '';
+    if (PID.test(String(b.pid || '')) && TOK.test(String(b.tok || ''))) { const me = await st.get('p:' + b.pid); if (me && safeEq(me.tok, b.tok)) pid = b.pid; }
+    const cur = await st.get('d:' + dev);
+    if (!cur || cur.pid !== pid || now - (cur.at || 0) > 12 * HOUR) await st.put('d:' + dev, { pid, at: now, first: cur && cur.first || now });
+    return json({ ok: true, on: true, link: !!pid });
+  }
+
+  async apnsCfg() {
+    const s = await this.ctx.storage.get('apns'); if (s && s.keyId && s.teamId && s.p8) return s;
+    const e = this.env || {}; if (e.APNS_KEY_ID && e.APNS_TEAM_ID && e.APNS_P8) return { keyId: String(e.APNS_KEY_ID), teamId: String(e.APNS_TEAM_ID), p8: String(e.APNS_P8), env: true };
+    return null;
+  }
+
+  async apnsJwt(cfg) {
+    const now = Date.now(), id = cfg.keyId + cfg.teamId + cfg.p8.length;
+    if (this._jwt && this._jwt.id === id && now - this._jwt.t < 45 * 60e3) return this._jwt.v;     // Apple: en az 20 dk, en çok 60 dk aralıkla yenilenmeli
+    const key = await importP8(cfg.p8);
+    const head = b64uStr(JSON.stringify({ alg: 'ES256', kid: cfg.keyId })), pay = b64uStr(JSON.stringify({ iss: cfg.teamId, iat: Math.floor(now / 1000) }));
+    const sig = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, new TextEncoder().encode(head + '.' + pay)));   // WebCrypto doğrudan r||s verir (JWT ES256 biçimi)
+    const v = head + '.' + pay + '.' + b64u(sig);
+    this._jwt = { id, t: now, v };
+    return v;
+  }
+
+  async apnsOne(jwt, tok, payload) {
+    const e = this.env || {}, host = e.APNS_HOST || APNS_URL, topic = e.APNS_TOPIC || APNS_TOPIC;
+    for (let a = 0; a < 2; a++) {
+      let r;
+      try {
+        r = await fetch(host + '/3/device/' + tok, { method: 'POST', body: payload, headers: { authorization: 'bearer ' + jwt, 'apns-topic': topic, 'apns-push-type': 'alert', 'apns-priority': '10', 'apns-expiration': String(Math.floor(Date.now() / 1000) + 86400), 'content-type': 'application/json' } });
+      } catch (err) { if (a === 0) { await sleep(300); continue; } return { st: 0, reason: 'net' }; }
+      if (r.status === 200) { try { await r.arrayBuffer(); } catch (err) { /* gövde gerekmez */ } return { st: 200, reason: '' }; }
+      let reason = ''; try { reason = String((await r.json()).reason || ''); } catch (err) { /* gövde yok */ }
+      if ((r.status === 429 || r.status >= 500) && a === 0) { await sleep(400); continue; }
+      return { st: r.status, reason };
+    }
+    return { st: 0, reason: 'net' };
+  }
+
+  async pushStatus() {
+    const st = this.ctx.storage, cfg = await this.apnsCfg(), d = await st.list({ prefix: 'd:' });
+    let linked = 0; for (const v of d.values()) if (v && v.pid) linked++;
+    const job = await st.get('job'), hist = (await st.get('hist')) || [];
+    return json({ ok: true, configured: !!cfg, keyId: cfg ? cfg.keyId : '', teamId: cfg ? cfg.teamId : '', src: cfg ? (cfg.env ? 'env' : 'panel') : '', topic: (this.env && this.env.APNS_TOPIC) || APNS_TOPIC, devices: d.size, linked, job: job ? pubJob(job) : null, hist });
+  }
+
+  async pushSetup(b) {
+    if (!b) return json({ error: 'json' }, 400);
+    const st = this.ctx.storage, cur = (await st.get('apns')) || {};
+    const keyId = String(b.keyId || cur.keyId || '').trim().toUpperCase(), teamId = String(b.teamId || cur.teamId || '').trim().toUpperCase();
+    if (!/^[A-Z0-9]{10}$/.test(keyId)) return json({ error: 'keyId' }, 400);
+    if (!/^[A-Z0-9]{10}$/.test(teamId)) return json({ error: 'teamId' }, 400);
+    let p8 = String(b.p8 || '').trim(); if (!p8) p8 = cur.p8 || '';
+    if (!p8 || p8.length > 4000) return json({ error: 'p8' }, 400);
+    try { await importP8(p8); } catch (e) { return json({ error: 'p8' }, 400); }
+    await st.put('apns', { keyId, teamId, p8, at: Date.now() }); this._jwt = null;
+    return json({ ok: true, keyId, teamId });
+  }
+
+  async pushSend(b) {
+    if (!b) return json({ error: 'json' }, 400);
+    const st = this.ctx.storage, title = cleanTxt(b.title, PUSH_TITLE), body = cleanTxt(b.body, PUSH_BODY);
+    if (!body) return json({ error: 'body' }, 400);
+    if (!(await this.apnsCfg())) return json({ error: 'nocfg' }, 400);
+    if (await st.get('job')) return json({ error: 'busy' }, 409);
+    let tokens = null, total = 0, target = 'all';
+    const nm = String(b.name || '').trim();
+    if (nm) {
+      const own = await st.get('n:' + fold(nm)); if (!own) return json({ error: 'noname' }, 404);
+      const all = await st.list({ prefix: 'd:' }); tokens = [];
+      for (const [k, v] of all) if (v && v.pid === own.pid) tokens.push(k.slice(2));
+      if (!tokens.length) return json({ error: 'nodev', name: own.name }, 404);
+      total = tokens.length; target = own.name;
+    } else {
+      total = (await st.list({ prefix: 'd:' })).size; if (!total) return json({ error: 'nodev' }, 404);
+    }
+    const now = Date.now();
+    await st.put('job', { id: now.toString(36), at: now, title, body, target, status: 'run', total, i: 0, cur: '', tokens, sent: 0, failed: 0, removed: 0, errs: {}, err: '' });
+    return json(Object.assign({ ok: true }, await this.pushRun()));
+  }
+
+  async pushFinish(job, status, err) {
+    const st = this.ctx.storage, hist = (await st.get('hist')) || [];
+    job.status = status; job.err = err || ''; job.end = Date.now();
+    hist.unshift(pubJob(job)); hist.length = Math.min(hist.length, PUSH_HIST);
+    await st.put('hist', hist); await st.delete('job');
+    return hist[0];
+  }
+
+  /* bir parça gönderir; iş bitmediyse bir sonraki parça için alarm kurar. Dönüş: { job } (sürüyorsa) ya da { done } */
+  async pushRun() {
+    const st = this.ctx.storage;
+    if (this.busy) { const j = await st.get('job'); return j ? { job: pubJob(j) } : { done: ((await st.get('hist')) || [])[0] || null }; }
+    this.busy = true;
+    try {
+      const job = await st.get('job'); if (!job || job.status !== 'run') return { done: ((await st.get('hist')) || [])[0] || null };
+      const cfg = await this.apnsCfg(); if (!cfg) return { done: await this.pushFinish(job, 'error', 'nocfg') };
+      let jwt; try { jwt = await this.apnsJwt(cfg); } catch (e) { return { done: await this.pushFinish(job, 'error', 'p8') }; }
+      let rows, last;
+      if (job.tokens) { rows = job.tokens.slice(job.i, job.i + PUSH_BATCH); job.i += rows.length; last = job.i >= job.tokens.length; }
+      else {
+        const o = { prefix: 'd:', limit: PUSH_BATCH }; if (job.cur) o.startAfter = job.cur;
+        const l = await st.list(o); rows = [...l.keys()].map(k => k.slice(2)); if (rows.length) job.cur = 'd:' + rows[rows.length - 1]; job.i += rows.length; last = l.size < PUSH_BATCH;
+      }
+      await st.put('job', job);                                                              // imleç önce kaydedilir: çökse bile aynı kişilere ikinci kez gitmez
+      const payload = JSON.stringify({ aps: Object.assign({ alert: job.title ? { title: job.title, body: job.body } : { body: job.body }, sound: 'default' }) });
+      let fatal = '', n = 0;
+      const gone = [], work = async () => {
+        while (n < rows.length && !fatal) {
+          const tok = rows[n++], r = await this.apnsOne(jwt, tok, payload);
+          if (r.st === 200) job.sent++;
+          else if (PUSH_GONE.has(r.reason) || r.st === 410) { job.removed++; gone.push('d:' + tok); }
+          else if (r.st === 403 || PUSH_FATAL.has(r.reason)) { fatal = r.reason || String(r.st); job.failed++; }
+          else { job.failed++; const k = r.reason || ('http' + r.st); job.errs[k] = (job.errs[k] || 0) + 1; }
+        }
+      };
+      await Promise.all([work(), work(), work(), work(), work(), work()]);
+      if (gone.length) await st.delete(gone);
+      if (fatal) { this._jwt = null; return { done: await this.pushFinish(job, 'error', fatal) }; }
+      if (last || (job.tokens ? false : !rows.length)) return { done: await this.pushFinish(job, 'done', '') };
+      await st.put('job', job);
+      if (st.setAlarm) await st.setAlarm(Date.now() + PUSH_GAP);
+      return { job: pubJob(job) };
+    } finally { this.busy = false; }
+  }
+
+  async alarm() {
+    try { await this.pushRun(); }
+    catch (e) { const j = await this.ctx.storage.get('job'); if (j) { j.fails = (j.fails || 0) + 1; if (j.fails >= 3) await this.pushFinish(j, 'error', 'crash'); else { await this.ctx.storage.put('job', j); if (this.ctx.storage.setAlarm) await this.ctx.storage.setAlarm(Date.now() + 3000); } } }
   }
 
   /* ---- yönetim paneli ---- */
@@ -192,6 +356,22 @@ export class Registry extends DurableObject {
       const b = await readJson(req); if (!b || !PID.test(String(b.pid || ''))) return json({ error: 'pid' }, 400);
       const had = !!(await st.get('g:' + b.pid)); await st.delete('g:' + b.pid);
       return json({ ok: true, had });
+    }
+    if (p === '/admin/ad-sil' && m === 'POST') {                                                  // { pid }: adı serbest bırakır (kaydı silinen oyuncu yeni ad alır; üyeliği de gider)
+      const b = await readJson(req); if (!b || !PID.test(String(b.pid || ''))) return json({ error: 'pid' }, 400);
+      const me = await st.get('p:' + b.pid); if (!me) return json({ error: 'nf' }, 404);
+      const keys = ['p:' + b.pid, 'g:' + b.pid], own = me.key ? await st.get('n:' + me.key) : null;
+      if (own && own.pid === b.pid) keys.push('n:' + me.key);
+      await st.delete(keys);
+      return json({ ok: true, name: me.name });
+    }
+    if (p === '/admin/bildirim' && m === 'GET') return this.pushStatus();
+    if (p === '/admin/bildirim/ayar' && m === 'POST') return this.pushSetup(await readJson(req, 16384));
+    if (p === '/admin/bildirim/ayar-sil' && m === 'POST') { await st.delete('apns'); this._jwt = null; return json({ ok: true }); }
+    if (p === '/admin/bildirim/gonder' && m === 'POST') return this.pushSend(await readJson(req, 4096));
+    if (p === '/admin/bildirim/iptal' && m === 'POST') {
+      const j = await st.get('job'); if (!j) return json({ ok: true, had: false });
+      await this.pushFinish(j, 'cancel', ''); return json({ ok: true, had: true });
     }
     if (p === '/admin/sifre' && m === 'POST') {
       const b = await readJson(req); const yeni = String(b && b.yeni || '');
@@ -518,7 +698,7 @@ export default {
     try {
       if (p === '/health') return json({ ok: true, v: 1 });
       if (p === '/turn') return json(await iceServers(env));
-      if (p === '/ad' || p === '/odalar' || p === '/oda' || p === '/config' || p === '/uyelik' || p.startsWith('/admin/') || /^\/oda\/\d{4,6}$/.test(p)) {
+      if (p === '/ad' || p === '/odalar' || p === '/oda' || p === '/config' || p === '/uyelik' || p === '/bildirim/kayit' || p.startsWith('/admin/') || /^\/oda\/\d{4,6}$/.test(p)) {
         const r = await stubOf(env.REGISTRY, 'main').fetch(req);
         return new Response(r.body, { status: r.status, headers: Object.assign({ 'content-type': 'application/json; charset=utf-8', 'cache-control': r.headers.get('cache-control') || 'no-store' }, CORS) });
       }
