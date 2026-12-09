@@ -32,9 +32,21 @@ workflows:
         script: xcode-project use-profiles
       - name: IPA olustur
         script: |
+          set +e
           xcode-project build-ipa \
             --project "ios/TikirKule.xcodeproj" \
             --scheme "TikirKule"
+          rc=$?
+          if [ $rc -ne 0 ]; then
+            echo "=== XCODEBUILD HATA OZETI ==="
+            for f in /tmp/xcodebuild_logs/*.log; do
+              echo "--- $f"
+              grep -nE "error:|error :|\*\* ARCHIVE FAILED|requires a provisioning|doesn't include|entitlement|No profile|Provisioning profile" "$f" | head -40
+              echo "--- son 40 satir"
+              tail -40 "$f"
+            done
+          fi
+          exit $rc
     artifacts:
       - build/ios/ipa/*.ipa
       - /tmp/xcodebuild_logs/*.log
