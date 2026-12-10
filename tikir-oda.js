@@ -17,6 +17,9 @@
  *   GET  /config                          -> oyun ayarları (parkur sayısı, uzunluklar, odada izinli parkurlar)   [herkese açık]
  *   POST /uyelik {pid,tok}                -> { ok, grant, exp, until }   yöneticinin verdiği ücretsiz yayın üyeliği var mı (oyun + yayın aktarması sorar)
  *   /admin/*  (Authorization: Bearer <yönetici şifresi>)   yönetim paneli: ping, config (GET/POST), kullanici?q=, uyelikler, uyelik, uyelik-sil, ad-sil, sifre
+ *   POST /hesap/kayit {pid,tok?,name,email,phone,pass} · /hesap/giris {user,pass} · /hesap/bilgi {pid,tok} · /hesap/sil {pid,tok}
+ *   POST /hesap/sso {prov:'google'|'apple', token, pid, tok?, name?}  -> hesap ya da { need:'name', suggest }   · GET /hesap/ayar (Google istemci kimlikleri)
+ *   /admin/kullanicilar?q=&kayitli=1 · /admin/kullanici-sifre {pid,pass} · /admin/giris-ayar (GET/POST: Google istemci kimlikleri)
  *   POST /bildirim/kayit {dev,on,pid?,tok?} -> { ok }   telefonun bildirim (APNs) anahtarını kaydeder / siler (oyun kendisi çağırır)
  *   /admin/bildirim (GET durum) · /admin/bildirim/ayar (POST: Key ID, Team ID, .p8) · /admin/bildirim/gonder (POST: başlık, metin, isteğe bağlı kullanıcı adı) · /admin/bildirim/iptal
  *
@@ -93,6 +96,29 @@ const roomLen = (cfg, c) => cfg.room.lenBy[c] || cfg.room.len || cfg.lenBy[c] ||
  * İstenirse Cloudflare'de ADMIN_TOKEN gizli değişkeni de tanımlanabilir; o da her zaman geçerlidir (yedek anahtar). */
 const ADMIN_SALT = '9fd5800d7ff461f2', ADMIN_HASH = 'ffb09b4d7e9fbf6e85dc4d79ff246bef5f1f0db19b6fb990bf92aabe08d1877f';
 const sha256hex = async str => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str)))].map(x => x.toString(16).padStart(2, '0')).join('');
+
+/* ---------- hesap yardımcıları ---------- */
+const PASS_MIN = 6, PASS_MAX = 64, PBKDF2_N = 100000;
+const nrec = (me, now) => (me.acc ? { pid: me.pid, name: me.name, seen: now, acc: 1 } : { pid: me.pid, name: me.name, seen: now });
+const hex = u8 => [...u8].map(x => x.toString(16).padStart(2, '0')).join('');
+const b64uDec = s => { s = String(s).replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; const bin = atob(s), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
+async function pbkdf2(pw, salt, n) {
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveBits']);
+  return hex(new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: new TextEncoder().encode(salt), iterations: n }, k, 256)));
+}
+async function passHash(pw) { const a = new Uint8Array(16); crypto.getRandomValues(a); const ps = hex(a); return { ps, pn: PBKDF2_N, ph: await pbkdf2(pw, ps, PBKDF2_N) }; }
+async function passCheck(pw, me) { return !!me.ph && safeEq(await pbkdf2(String(pw), me.ps, me.pn || PBKDF2_N), me.ph); }
+function cleanEmail(v) {
+  const e = String(v || '').trim().toLowerCase();
+  return e.length <= 254 && /^[^\s@"'<>]{1,64}@[a-z0-9.-]{1,190}\.[a-z]{2,24}$/.test(e) ? e : '';
+}
+/* telefon: + ile ülke kodu ya da Türkiye numarası (5xx..., 05xx..., 905xx...) → +905xxxxxxxxx */
+function cleanPhone(v) {
+  let d = String(v || '').trim(); const plus = d.startsWith('+'); d = d.replace(/\D/g, '');
+  if (!plus) { if (/^5\d{9}$/.test(d)) d = '90' + d; else if (/^05\d{9}$/.test(d)) d = '9' + d; }
+  return d.length >= 10 && d.length <= 15 ? '+' + d : '';
+}
+const newPidSrv = () => { const a = new Uint8Array(9); crypto.getRandomValues(a); return 'p' + [...a].map(x => (x % 36).toString(36)).join('') + Date.now().toString(36).slice(-4); };
 const HOUR = 3600e3, LEASE = HOUR;                     // süresiz üyelikte yayın aktarmasına verilen kiralama süresi (iptal en geç bu kadar sürede işler)
 
 /* ---------- bildirimler (Apple APNs) ----------
@@ -132,6 +158,8 @@ export class Registry extends DurableObject {
       if (p === '/uyelik' && m === 'POST') return this.grantCheck(await readJson(req));
       if (p === '/bildirim/kayit' && m === 'POST') return this.devReg(await readJson(req), req);
       if (p.startsWith('/admin/')) return this.admin(req, p, m, url);
+      if (p.startsWith('/hesap/') && m === 'POST') return this.account(req, p);
+      if (p === '/hesap/ayar' && m === 'GET') return json(Object.assign({ ok: true }, await this.authCfg()));
       if (p === '/oda' && m === 'POST') return this.create(await readJson(req));
       const r = /^\/oda\/(\d{4,6})$/.exec(p); if (r && m === 'GET') return this.info(r[1]);
       if (p === '/_who' && m === 'POST') return this.who(await readJson(req));            // yalnız Room nesnesi çağırır (Worker bu yolu dışarı açmaz)
@@ -366,10 +394,23 @@ export class Registry extends DurableObject {
     if (p === '/admin/ad-sil' && m === 'POST') {                                                  // { pid }: adı serbest bırakır (kaydı silinen oyuncu yeni ad alır; üyeliği de gider)
       const b = await readJson(req); if (!b || !PID.test(String(b.pid || ''))) return json({ error: 'pid' }, 400);
       const me = await st.get('p:' + b.pid); if (!me) return json({ error: 'nf' }, 404);
-      const keys = ['p:' + b.pid, 'g:' + b.pid], own = me.key ? await st.get('n:' + me.key) : null;
-      if (own && own.pid === b.pid) keys.push('n:' + me.key);
-      await st.delete(keys);
+      await this.accDrop(me);
       return json({ ok: true, name: me.name });
+    }
+    if (p === '/admin/kullanicilar' && m === 'GET') return this.userList(url);
+    if (p === '/admin/kullanici-sifre' && m === 'POST') {                                       // { pid, pass }: hesabın şifresini yönetici belirler
+      const b = await readJson(req); if (!b || !PID.test(String(b.pid || ''))) return json({ error: 'pid' }, 400);
+      const me = await st.get('p:' + b.pid); if (!me) return json({ error: 'nf' }, 404);
+      const pw = String(b.pass || ''); if (pw.length < PASS_MIN || pw.length > PASS_MAX) return json({ error: 'pass' }, 400);
+      Object.assign(me, await passHash(pw), { acc: 1 }); await st.put({ ['p:' + b.pid]: me, ['n:' + me.key]: nrec(me, me.seen || Date.now()) });
+      return json({ ok: true, name: me.name });
+    }
+    if (p === '/admin/giris-ayar' && m === 'GET') return json(Object.assign({ ok: true }, await this.authCfg()));
+    if (p === '/admin/giris-ayar' && m === 'POST') {                                             // Google istemci kimlikleri (web + iOS)
+      const b = await readJson(req); if (!b) return json({ error: 'json' }, 400);
+      const cid = v => { v = String(v || '').trim(); return /^[0-9]{6,20}-[a-z0-9]{10,64}\.apps\.googleusercontent\.com$/.test(v) ? v : ''; };
+      const a = { gWeb: cid(b.gWeb), gIos: cid(b.gIos) }; await st.put('auth', a); this._auth = a;
+      return json(Object.assign({ ok: true }, a));
     }
     if (p === '/admin/bildirim' && m === 'GET') return this.pushStatus();
     if (p === '/admin/bildirim/ayar' && m === 'POST') return this.pushSetup(await readJson(req, 16384));
@@ -389,10 +430,167 @@ export class Registry extends DurableObject {
     return json({ error: 'nf' }, 404);
   }
 
+  /* ---- hesaplar: kullanıcı adı + e-posta + telefon + şifre, Google ve Apple ile giriş ----
+   * Kimlik yine pid + tok'tur; hesap, bu kimliğe e-posta/telefon/şifre bağlar. Başka telefondan ya da uygulama silinip
+   * yüklenince kullanıcı adı + şifre (veya Google/Apple) ile aynı pid + tok geri alınır. Kayıtlı adlar süre dolsa da kimseye geçmez. */
+  async authCfg() { if (!this._auth) this._auth = (await this.ctx.storage.get('auth')) || { gWeb: '', gIos: '' }; return { gWeb: this._auth.gWeb || '', gIos: this._auth.gIos || '' }; }
+  limit(key, max, win) {
+    const now = Date.now(), r = this.fails.get(key);
+    if (r && now - r.t < win) { if (r.n >= max) return false; r.n++; } else this.fails.set(key, { n: 1, t: now });
+    return true;
+  }
+  async accDrop(me) {
+    const st = this.ctx.storage, keys = ['p:' + me.pid, 'g:' + me.pid];
+    const own = me.key ? await st.get('n:' + me.key) : null; if (own && own.pid === me.pid) keys.push('n:' + me.key);
+    if (me.email) { const e = await st.get('em:' + me.email); if (e && e.pid === me.pid) keys.push('em:' + me.email); }
+    if (me.gg) keys.push('gg:' + me.gg); if (me.aa) keys.push('aa:' + me.aa);
+    await st.delete(keys);
+  }
+  accOut(me) { return { ok: true, pid: me.pid, tok: me.tok, name: me.name, email: me.email || '', phone: me.phone || '', acc: !!me.acc, via: me.via || '', google: !!me.gg, apple: !!me.aa }; }
+  async me(b) {
+    if (!b || !PID.test(String(b.pid || '')) || !TOK.test(String(b.tok || ''))) return null;
+    const me = await this.ctx.storage.get('p:' + b.pid); return me && safeEq(me.tok, b.tok) ? me : null;
+  }
+  async account(req, p) {
+    const ip = req.headers.get('cf-connecting-ip') || 'x', b = await readJson(req, 8192), st = this.ctx.storage, now = Date.now();
+    if (!b) return json({ error: 'json' }, 400);
+    if (p === '/hesap/bilgi') { const me = await this.me(b); return me ? json(this.accOut(me)) : json({ error: 'auth' }, 403); }
+    if (p === '/hesap/sil') { const me = await this.me(b); if (!me) return json({ error: 'auth' }, 403); await this.accDrop(me); return json({ ok: true }); }
+    if (p === '/hesap/giris') {
+      if (!this.limit('li:' + ip, 12, 15 * 60e3)) return json({ error: 'slow' }, 429);
+      const u = String(b.user || '').trim(), pw = String(b.pass || '');
+      let pid = '';
+      if (u.includes('@')) { const e = await st.get('em:' + cleanEmail(u)); pid = e ? e.pid : ''; }
+      else { const c = checkName(u); if (c.ok) { const o = await st.get('n:' + c.key); pid = o ? o.pid : ''; } }
+      const me = pid ? await st.get('p:' + pid) : null;
+      if (!me) return json({ error: 'bad' }, 401);
+      if (!me.ph) return json({ error: me.gg ? 'google' : me.aa ? 'apple' : 'nopass' }, 401);
+      if (!this.limit('la:' + pid, 10, 15 * 60e3)) return json({ error: 'slow' }, 429);
+      if (!(await passCheck(pw, me))) return json({ error: 'bad' }, 401);
+      this.fails.delete('la:' + pid);
+      me.seen = now; await st.put({ ['p:' + pid]: me, ['n:' + me.key]: nrec(me, now) });
+      return json(this.accOut(me));
+    }
+    if (p === '/hesap/kayit') {
+      if (!PID.test(String(b.pid || ''))) return json({ error: 'pid' }, 400);
+      const c = checkName(b.name); if (!c.ok) return json({ error: 'name', why: c.why }, 400);
+      const email = cleanEmail(b.email); if (!email) return json({ error: 'email' }, 400);
+      const phone = cleanPhone(b.phone); if (!phone) return json({ error: 'phone' }, 400);
+      const pw = String(b.pass || ''); if (pw.length < PASS_MIN || pw.length > PASS_MAX) return json({ error: 'pass' }, 400);
+      if (!this.limit('rg:' + ip, 12, 60 * 60e3)) return json({ error: 'slow' }, 429);
+      let me = await st.get('p:' + b.pid);
+      if (me && me.tok && !safeEq(me.tok, String(b.tok || ''))) { me = null; b.pid = newPidSrv(); }            // bu kimlik başkasının: yeni kimlik
+      if (me && me.acc) return json({ error: 'has' }, 409);
+      const em = await st.get('em:' + email); if (em && em.pid !== b.pid) return json({ error: 'emailTaken' }, 409);
+      const r = await this.takeName(me, b.pid, c, now); if (r) return r;
+      const pid = b.pid, rec = Object.assign({}, me || {}, { pid, name: c.name, key: c.key, tok: (me && me.tok) || newTok(), seen: now, ch: (me && me.ch) || now,
+        acc: 1, email, phone, reg: now, via: 'sifre' }, await passHash(pw));
+      await st.put({ ['p:' + pid]: rec, ['n:' + c.key]: nrec(rec, now), ['em:' + email]: { pid } });
+      return json(this.accOut(rec));
+    }
+    if (p === '/hesap/sso') {                                                  // { prov:'google'|'apple', token, pid, tok?, name? }
+      if (!this.limit('ss:' + ip, 30, 15 * 60e3)) return json({ error: 'slow' }, 429);
+      const prov = b.prov === 'apple' ? 'apple' : b.prov === 'google' ? 'google' : '';
+      if (!prov) return json({ error: 'prov' }, 400);
+      let claims;
+      try { claims = await this.ssoVerify(prov, String(b.token || '')); } catch (e) { return json({ error: 'token', why: String(e && e.message || e).slice(0, 60) }, 401); }
+      const idx = (prov === 'google' ? 'gg:' : 'aa:') + claims.sub, field = prov === 'google' ? 'gg' : 'aa';
+      const email = claims.email && (prov === 'apple' || claims.email_verified !== false) ? cleanEmail(claims.email) : '';
+      const hit = await st.get(idx);
+      if (hit) { const me = await st.get('p:' + hit.pid); if (me) { me.seen = now; await st.put({ ['p:' + me.pid]: me, ['n:' + me.key]: nrec(me, now) }); return json(this.accOut(me)); } await st.delete(idx); }
+      if (email) {                                                             // aynı e-postayla kayıtlı hesap: ona bağlanır
+        const e = await st.get('em:' + email), me = e ? await st.get('p:' + e.pid) : null;
+        if (me) { me[field] = claims.sub; me.acc = 1; me.seen = now; await st.put({ ['p:' + me.pid]: me, [idx]: { pid: me.pid }, ['n:' + me.key]: nrec(me, now) }); return json(this.accOut(me)); }
+      }
+      let me = await this.me(b);                                               // bu cihazda zaten adı olan oyuncu: hesabına bağlanır
+      if (me && me.acc && me[field] && me[field] !== claims.sub) me = null;
+      if (me) {
+        me[field] = claims.sub; me.acc = 1; me.via = me.via || prov; me.reg = me.reg || now; me.seen = now;
+        const put = { ['p:' + me.pid]: me, [idx]: { pid: me.pid } };
+        if (email && !me.email && !(await st.get('em:' + email))) { me.email = email; put['em:' + email] = { pid: me.pid }; }
+        put['n:' + me.key] = nrec(me, now); await st.put(put); return json(this.accOut(me));
+      }
+      const c = checkName(b.name);                                             // yeni hesap: kullanıcı adı gerekir
+      if (!c.ok) return json({ need: 'name', why: b.name ? c.why : '', suggest: await this.suggest(claims, email) }, 200);
+      const pid = PID.test(String(b.pid || '')) && !(await st.get('p:' + b.pid)) ? b.pid : newPidSrv();
+      const r = await this.takeName(null, pid, c, now); if (r) return r;
+      const rec = { pid, name: c.name, key: c.key, tok: newTok(), seen: now, ch: now, acc: 1, reg: now, via: prov, [field]: claims.sub };
+      const put = { ['p:' + pid]: rec, [idx]: { pid } };
+      if (email && !(await st.get('em:' + email))) { rec.email = email; put['em:' + email] = { pid }; }
+      put['n:' + c.key] = nrec(rec, now); await st.put(put);
+      return json(this.accOut(rec));
+    }
+    return json({ error: 'nf' }, 404);
+  }
+  /* ad boşsa / bu kimliğinse alınır; doluysa 409 döner. me: bu kimliğin eski kaydı (adı değişiyorsa eski ad serbest kalır) */
+  async takeName(me, pid, c, now) {
+    const st = this.ctx.storage, owner = await st.get('n:' + c.key);
+    if (owner && owner.pid !== pid && (owner.acc || now - (owner.seen || 0) < NAME_TTL)) return json({ error: 'taken' }, 409);
+    if (owner && owner.pid !== pid) await st.delete('p:' + owner.pid);
+    if (me && me.key && me.key !== c.key) await st.delete('n:' + me.key);
+    return null;
+  }
+  async suggest(claims, email) {
+    const base = String(claims.given_name || claims.name || (email ? email.split('@')[0] : '') || 'oyuncu').normalize('NFKC').replace(/[^\p{L}\p{N}._-]/gu, '').slice(0, 12);
+    for (let i = 0; i < 6; i++) {
+      const cand = (base.length >= 3 ? base : 'oyuncu' + base) + (i ? String(Math.floor(Math.random() * 900) + 100) : '');
+      const c = checkName(cand); if (!c.ok) continue;
+      const o = await this.ctx.storage.get('n:' + c.key); if (!o) return c.name;
+    }
+    return '';
+  }
+  async jwks(url) {
+    this._jw = this._jw || {}; const c = this._jw[url];
+    if (c && Date.now() - c.at < 6 * HOUR) return c.keys;
+    const r = await fetch(url); if (!r.ok) throw new Error('jwks ' + r.status);
+    const keys = (await r.json()).keys || []; this._jw[url] = { at: Date.now(), keys }; return keys;
+  }
+  async ssoVerify(prov, token) {
+    const parts = token.split('.'); if (parts.length !== 3 || token.length > 4096) throw new Error('bicim');
+    const dec = s => JSON.parse(new TextDecoder().decode(b64uDec(s)));
+    const head = dec(parts[0]), cl = dec(parts[1]);
+    if (head.alg !== 'RS256') throw new Error('alg');
+    const url = prov === 'google' ? 'https://www.googleapis.com/oauth2/v3/certs' : 'https://appleid.apple.com/auth/keys';
+    let keys = await this.jwks(url), jwk = keys.find(k => k.kid === head.kid);
+    if (!jwk) { delete this._jw[url]; keys = await this.jwks(url); jwk = keys.find(k => k.kid === head.kid); }
+    if (!jwk) throw new Error('kid');
+    const key = await crypto.subtle.importKey('jwk', { kty: 'RSA', n: jwk.n, e: jwk.e, alg: 'RS256', ext: true }, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+    const ok = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64uDec(parts[2]), new TextEncoder().encode(parts[0] + '.' + parts[1]));
+    if (!ok) throw new Error('imza');
+    const now = Date.now() / 1000;
+    if (!(cl.exp > now - 60) || (cl.iat && cl.iat > now + 300)) throw new Error('sure');
+    const aud = Array.isArray(cl.aud) ? cl.aud : [cl.aud];
+    if (prov === 'google') {
+      if (cl.iss !== 'accounts.google.com' && cl.iss !== 'https://accounts.google.com') throw new Error('iss');
+      const a = await this.authCfg(), ok2 = [a.gWeb, a.gIos].filter(Boolean);
+      if (!aud.some(x => ok2.includes(x))) throw new Error('aud');
+    } else {
+      if (cl.iss !== 'https://appleid.apple.com') throw new Error('iss');
+      if (!aud.includes(APNS_TOPIC)) throw new Error('aud');
+    }
+    if (!cl.sub || String(cl.sub).length > 255) throw new Error('sub');
+    return cl;
+  }
+  async userList(url) {
+    const st = this.ctx.storage, q = (url.searchParams.get('q') || '').trim(), qf = fold(q), ql = q.toLowerCase(), qd = q.replace(/\D/g, '');
+    const only = url.searchParams.get('kayitli') === '1', now = Date.now();
+    const all = await st.list({ prefix: 'p:' }), rows = []; let total = 0, acc = 0;
+    for (const [, me] of all) {
+      total++; if (me.acc) acc++;
+      if (only && !me.acc) continue;
+      if (q && !((qf && fold(me.name || '').includes(qf)) || (me.email && me.email.includes(ql)) || (qd.length >= 3 && (me.phone || '').replace(/\D/g, '').includes(qd)))) continue;
+      rows.push({ pid: me.pid, name: me.name, email: me.email || '', phone: me.phone || '', acc: !!me.acc, via: me.via || '', google: !!me.gg, apple: !!me.aa, pass: !!me.ph, reg: me.reg || 0, seen: me.seen || 0 });
+    }
+    rows.sort((a, b) => (b.acc - a.acc) || (b.reg - a.reg) || (b.seen - a.seen));
+    const page = rows.slice(0, 300);
+    for (const r of page) { const g = await st.get('g:' + r.pid); r.grant = g && (!g.exp || g.exp > now) ? { exp: g.exp || 0 } : null; }
+    return json({ ok: true, total, acc, found: rows.length, rows: page });
+  }
+
   async avail(url) {
     const c = checkName(url.searchParams.get('ad')); if (!c.ok) return json({ ok: true, valid: false, free: false, why: c.why });
     const pid = url.searchParams.get('pid') || '', owner = await this.ctx.storage.get('n:' + c.key);
-    const free = !owner || owner.pid === pid || Date.now() - (owner.seen || 0) > NAME_TTL;
+    const free = !owner || owner.pid === pid || (!owner.acc && Date.now() - (owner.seen || 0) > NAME_TTL);
     return json({ ok: true, valid: true, free });
   }
 
@@ -404,16 +602,17 @@ export class Registry extends DurableObject {
     if (me && me.tok && !safeEq(me.tok, b.tok || '')) return json({ error: 'tok' }, 403);
     if (me && me.key === c.key) {                                                         // aynı ad (büyük/küçük harf değişebilir)
       const rec = Object.assign({}, me, { name: c.name, seen: now });
-      await st.put({ ['p:' + pid]: rec, ['n:' + c.key]: { pid, name: c.name, seen: now } });
+      await st.put({ ['p:' + pid]: rec, ['n:' + c.key]: nrec(rec, now) });
       return json({ ok: true, name: c.name, tok: me.tok });
     }
     if (me && now - (me.ch || 0) < 5e3) return json({ error: 'slow' }, 429);              // ad değiştirmeyi art arda yapma
     const owner = await st.get('n:' + c.key);
-    if (owner && owner.pid !== pid && now - (owner.seen || 0) < NAME_TTL) return json({ error: 'taken' }, 409);
+    if (owner && owner.pid !== pid && (owner.acc || now - (owner.seen || 0) < NAME_TTL)) return json({ error: 'taken' }, 409);
     if (owner && owner.pid !== pid) await st.delete('p:' + owner.pid);                    // çok eski ad: eski sahibinden alınır
     if (me) await st.delete('n:' + me.key);
     const tok = me && me.tok ? me.tok : newTok();
-    await st.put({ ['p:' + pid]: { pid, name: c.name, key: c.key, tok, seen: now, ch: now }, ['n:' + c.key]: { pid, name: c.name, seen: now } });
+    const rec = Object.assign({}, me || {}, { pid, name: c.name, key: c.key, tok, seen: now, ch: now });
+    await st.put({ ['p:' + pid]: rec, ['n:' + c.key]: nrec(rec, now) });
     return json({ ok: true, name: c.name, tok });
   }
 
@@ -422,7 +621,7 @@ export class Registry extends DurableObject {
     const me = await this.ctx.storage.get('p:' + b.pid);
     if (!me || !safeEq(me.tok, b.tok)) return json({ ok: false }, 200);
     const now = Date.now();
-    if (now - (me.seen || 0) > 3600e3) { me.seen = now; await this.ctx.storage.put({ ['p:' + b.pid]: me, ['n:' + me.key]: { pid: me.pid, name: me.name, seen: now } }); }
+    if (now - (me.seen || 0) > 3600e3) { me.seen = now; await this.ctx.storage.put({ ['p:' + b.pid]: me, ['n:' + me.key]: nrec(me, now) }); }
     return json({ ok: true, name: me.name });
   }
 
@@ -732,7 +931,7 @@ export default {
     try {
       if (p === '/health') return json({ ok: true, v: 1 });
       if (p === '/turn') return json(await iceServers(env));
-      if (p === '/ad' || p === '/odalar' || p === '/oda' || p === '/config' || p === '/uyelik' || p === '/bildirim/kayit' || p.startsWith('/admin/') || /^\/oda\/\d{4,6}$/.test(p)) {
+      if (p === '/ad' || p === '/odalar' || p === '/oda' || p === '/config' || p === '/uyelik' || p === '/bildirim/kayit' || p.startsWith('/admin/') || p.startsWith('/hesap/') || /^\/oda\/\d{4,6}$/.test(p)) {
         const r = await stubOf(env.REGISTRY, 'main').fetch(req);
         return new Response(r.body, { status: r.status, headers: Object.assign({ 'content-type': 'application/json; charset=utf-8', 'cache-control': r.headers.get('cache-control') || 'no-store' }, CORS) });
       }
