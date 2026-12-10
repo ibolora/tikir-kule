@@ -30,6 +30,12 @@ const json = (o, st = 200, extra) => new Response(JSON.stringify(o), { status: s
 const DAY = 24 * 3600e3;
 const NAME_TTL = 150 * DAY;          // bu kadar süre hiç görünmeyen adlar yeniden alınabilir
 const MAX_PLAYERS = 10;
+/* Oyun türleri: oda hangi oyuna ait (istemcideki GAMES kimlikleriyle aynı). Box ringi: sunucu can/vuruş/elenme kararını verir, hareket istemcide. */
+const GAMES = ['tikir-kule', 'box-ring'];
+const gameOf = v => (GAMES.includes(String(v)) ? String(v) : 'tikir-kule');
+const BOX_HP = 100, BOX_TIME = 180e3;
+/* vuruş türleri: 1 yumruk · 2 tekme · 3 aparkat · 4 kafa. d: hasar, r: en çok mesafe (gecikme payı dahil), cd: aynı kişiden art arda en kısa süre (ms) */
+const BOX_MV = { 1: { d: 6, r: 2.0, cd: 190 }, 2: { d: 9, r: 2.4, cd: 380 }, 3: { d: 12, r: 1.9, cd: 480 }, 4: { d: 10, r: 1.7, cd: 420 } };
 const COURSES = 100;
 
 /* ---------- kullanıcı adı kuralları (istemcideki ile aynı) ---------- */
@@ -424,19 +430,19 @@ export class Registry extends DurableObject {
   sweep() { const now = Date.now(); for (const [id, r] of this.rooms) if (now - r.ts > 150e3) this.rooms.delete(id); }
   put(b) {
     if (!b || !/^\d{4,6}$/.test(String(b.id))) return json({ ok: false });
-    this.rooms.set(String(b.id), { id: String(b.id), host: String(b.host || ''), hostPid: String(b.hostPid || ''), n: b.n | 0, max: b.max | 0, lock: !!b.lock, pub: !!b.pub, st: String(b.st || 'lobby'), course: b.course | 0, ts: Date.now() });
+    this.rooms.set(String(b.id), { id: String(b.id), host: String(b.host || ''), hostPid: String(b.hostPid || ''), n: b.n | 0, max: b.max | 0, lock: !!b.lock, pub: !!b.pub, st: String(b.st || 'lobby'), course: b.course | 0, game: gameOf(b.game), ts: Date.now() });
     return json({ ok: true });
   }
   list() {
     this.sweep();
     const rows = [...this.rooms.values()].filter(r => r.pub && r.n > 0).sort((a, b) => (a.st === 'lobby' ? 0 : 1) - (b.st === 'lobby' ? 0 : 1) || b.ts - a.ts).slice(0, 60)
-      .map(r => ({ id: r.id, host: r.host, n: r.n, max: r.max, lock: r.lock, st: r.st, course: r.course }));
+      .map(r => ({ id: r.id, host: r.host, n: r.n, max: r.max, lock: r.lock, st: r.st, course: r.course, game: r.game || 'tikir-kule' }));
     return json({ ok: true, rooms: rows });
   }
   info(id) {
     this.sweep(); const r = this.rooms.get(id);
     if (!r) return json({ ok: false, error: 'nf' }, 404);
-    return json({ ok: true, id: r.id, host: r.host, n: r.n, max: r.max, lock: r.lock, st: r.st, course: r.course });
+    return json({ ok: true, id: r.id, host: r.host, n: r.n, max: r.max, lock: r.lock, st: r.st, course: r.course, game: r.game || 'tikir-kule' });
   }
   async create(b) {
     if (!b || !PID.test(String(b.pid || ''))) return json({ error: 'pid' }, 400);
@@ -445,13 +451,13 @@ export class Registry extends DurableObject {
     this.sweep();
     for (const r of this.rooms.values()) if (r.hostPid === b.pid) return json({ error: 'has', id: r.id }, 409);   // zaten bir odan var
     const pass = String(b.pass || '').slice(0, 12), max = Math.min(MAX_PLAYERS, Math.max(2, b.max | 0 || MAX_PLAYERS));
-    const cfg = await this.cfg(), course = roomPick(cfg, b.course | 0), len = roomLen(cfg, course);
+    const game = gameOf(b.game), cfg = await this.cfg(), course = game === 'box-ring' ? 0 : roomPick(cfg, b.course | 0), len = game === 'box-ring' ? LEN_DEF : roomLen(cfg, course);
     for (let k = 0; k < 8; k++) {
       const id = String(1000 + Math.floor(Math.random() * 9000));
       if (this.rooms.has(id)) continue;
-      const r = await stubOf(this.env.ROOMS, 'r' + id).fetch('https://room/init', { method: 'POST', body: JSON.stringify({ id, hostPid: b.pid, host: me.name, pass, max, pub: b.pub !== false, course, len }) });
+      const r = await stubOf(this.env.ROOMS, 'r' + id).fetch('https://room/init', { method: 'POST', body: JSON.stringify({ id, hostPid: b.pid, host: me.name, pass, max, pub: b.pub !== false, course, len, game }) });
       if (r.status === 200) {
-        this.rooms.set(id, { id, host: me.name, hostPid: b.pid, n: 0, max, lock: !!pass, pub: b.pub !== false, st: 'lobby', course, ts: Date.now() });
+        this.rooms.set(id, { id, host: me.name, hostPid: b.pid, n: 0, max, lock: !!pass, pub: b.pub !== false, st: 'lobby', course, game, ts: Date.now() });
         return json({ ok: true, id });
       }
     }
@@ -467,14 +473,14 @@ export class Room extends DurableObject {
     super(ctx, env);
     this.timers = []; this.tickTimer = null; this.reportTimer = null; this.reset();
   }
-  reset() { this.cfg = null; this.starting = false; this.players = new Map(); this.st = 'lobby'; this.seed = 1; this.t0 = 0; this.finN = 0; this.deadline = 0; this.banned = new Set(); this.dirty = false; this.last = null; this.hostName = ''; this.tgo = 0; }
+  reset() { this.cfg = null; this.starting = false; this.players = new Map(); this.st = 'lobby'; this.seed = 1; this.t0 = 0; this.finN = 0; this.deadline = 0; this.banned = new Set(); this.dirty = false; this.last = null; this.hostName = ''; this.tgo = 0; this.koN = 0; }
 
   async fetch(req) {
     const url = new URL(req.url);
     if (url.pathname === '/init' && req.method === 'POST') {
       if (this.cfg) return json({ error: 'exists' }, 409);
       const b = await readJson(req); if (!b) return json({ error: 'json' }, 400);
-      this.cfg = { id: String(b.id), hostPid: b.hostPid, pass: String(b.pass || ''), max: b.max | 0 || MAX_PLAYERS, pub: b.pub !== false, course: b.course | 0, len: b.len | 0 || LEN_DEF };
+      this.cfg = { id: String(b.id), hostPid: b.hostPid, pass: String(b.pass || ''), max: b.max | 0 || MAX_PLAYERS, pub: b.pub !== false, course: b.course | 0, len: b.len | 0 || LEN_DEF, game: gameOf(b.game) };
       this.hostName = String(b.host || '');
       this.after(90e3, () => { if (!this.players.size) this.destroy(); });                  // kimse girmezse oda kapanır
       return json({ ok: true });
@@ -539,27 +545,27 @@ export class Room extends DurableObject {
       if (this.st !== 'lobby') { this.fail(ws, 'busy'); return null; }
       if (this.players.size >= this.cfg.max) { this.fail(ws, 'full'); return null; }
       let slot = 0; const used = new Set([...this.players.values()].map(x => x.slot)); while (used.has(slot)) slot++;
-      p = { pid, name: who.name, ws, slot, away: 0, seen: Date.now(), w: 0, x: 0, y: 0, z: 0, yaw: 0, c: 0, f: 0, fin: null, lastP: 0, joined: Date.now(), vc: 0, sigT: 0, sigN: 0, vcT: 0 };
+      p = { pid, name: who.name, ws, slot, away: 0, seen: Date.now(), w: 0, x: 0, y: 0, z: 0, yaw: 0, c: 0, f: 0, fin: null, lastP: 0, joined: Date.now(), vc: 0, sigT: 0, sigN: 0, vcT: 0, hp: BOX_HP, ko: 0, out: 0, kos: 0, dmg: 0, hitT: {} };
       this.players.set(pid, p);
     }
     this.send(p, { t: 'hi', you: pid, room: this.snap() });
-    if (this.st === 'race') this.send(p, { t: 'go', in: 0, course: this.cfg.course, len: this.cfg.len, seed: this.seed, rejoin: true, ms: Date.now() - this.t0 });
-    else if (this.st === 'count') this.send(p, { t: 'go', in: Math.max(0, this.tgo - Date.now()), course: this.cfg.course, len: this.cfg.len, seed: this.seed });
+    if (this.st === 'race') this.send(p, { t: 'go', in: 0, game: this.cfg.game, course: this.cfg.course, len: this.cfg.len, seed: this.seed, rejoin: true, ms: Date.now() - this.t0, hp: p.hp, ko: p.ko });
+    else if (this.st === 'count') this.send(p, { t: 'go', in: Math.max(0, this.tgo - Date.now()), game: this.cfg.game, course: this.cfg.course, len: this.cfg.len, seed: this.seed });
     this.broadcastRoom(); this.report();
-    if (!this.tickTimer) this.tickTimer = setInterval(() => this.tick(), 100);
+    if (!this.tickTimer) this.tickTimer = setInterval(() => this.tick(), this.cfg.game === 'box-ring' ? 70 : 100);
     if (!this.reportTimer) this.reportTimer = setInterval(() => this.report(), 25e3);
     return p;
   }
 
   snap() {
     const c = this.cfg;
-    return { id: c.id, lock: !!c.pass, max: c.max, pub: c.pub, host: c.hostPid, st: this.st, course: c.course, len: c.len, players: [...this.players.values()].map(p => ({ pid: p.pid, name: p.name, slot: p.slot, away: p.away ? 1 : 0, w: p.w, v: p.vc ? 1 : 0 })) };
+    return { id: c.id, game: c.game, lock: !!c.pass, max: c.max, pub: c.pub, host: c.hostPid, st: this.st, course: c.course, len: c.len, players: [...this.players.values()].map(p => ({ pid: p.pid, name: p.name, slot: p.slot, away: p.away ? 1 : 0, w: p.w, v: p.vc ? 1 : 0 })) };
   }
   broadcastRoom() { this.all({ t: 'room', room: this.snap() }); }
   report() {
     if (!this.cfg) return;
     const c = this.cfg, host = this.players.get(c.hostPid);
-    try { stubOf(this.env.REGISTRY, 'main').fetch('https://r/_put', { method: 'POST', body: JSON.stringify({ id: c.id, host: host ? host.name : this.hostName, hostPid: c.hostPid, n: this.players.size, max: c.max, lock: !!c.pass, pub: c.pub, st: this.st, course: c.course }) }); } catch (e) { /* geç */ }
+    try { stubOf(this.env.REGISTRY, 'main').fetch('https://r/_put', { method: 'POST', body: JSON.stringify({ id: c.id, host: host ? host.name : this.hostName, hostPid: c.hostPid, n: this.players.size, max: c.max, lock: !!c.pass, pub: c.pub, st: this.st, course: c.course, game: c.game }) }); } catch (e) { /* geç */ }
   }
 
   /* ---- oyuncu ayrıldı / koptu ---- */
@@ -567,6 +573,7 @@ export class Room extends DurableObject {
     if (final) { this.players.delete(p.pid); try { p.ws && p.ws.close(1000, 'bye'); } catch (e) { /* geç */ } p.ws = null; this.afterLeave(); return; }
     p.away = Date.now(); p.ws = null;                                                      // kısa süre yer tutulur (iOS arka plan, ağ değişimi)
     this.broadcastRoom();
+    if (this.st === 'race' && this.cfg && this.cfg.game === 'box-ring') this.checkEnd();          // box: bağlantısı kopan maçtan düşer
     this.after(45e3, () => { const q = this.players.get(p.pid); if (q && q.away && q === p) { this.players.delete(p.pid); this.afterLeave(); } });
   }
   afterLeave() {
@@ -617,6 +624,19 @@ export class Room extends DurableObject {
         if (p.rank === 1 && !this.deadline) this.deadline = Date.now() + 25e3;
         this.checkEnd(); return;
       }
+      case 'hit': {                                                                        // Box ringi: vuruş bildirimi. Hasarı ve elenmeyi sunucu belirler
+        if (this.cfg.game !== 'box-ring' || this.st !== 'race' || p.ko || p.away) return;
+        const mv = BOX_MV[m.k | 0], q = [...this.players.values()].find(x => x.slot === (m.to | 0));
+        if (!mv || !q || q === p || q.ko || q.away) return;
+        const now = Date.now(); if (now - (p.hitT[m.k | 0] || 0) < mv.cd) return; p.hitT[m.k | 0] = now;
+        if (Math.hypot(p.x - q.x, p.z - q.z) > mv.r) return;                               // çok uzaktan vuruş olmaz
+        q.hp = Math.max(0, q.hp - mv.d); p.dmg += mv.d;
+        const ko = q.hp <= 0;
+        if (ko) { q.ko = 1; q.out = ++this.koN; p.kos++; }
+        this.all({ t: 'hit', f: p.slot, to: q.slot, k: m.k | 0, hp: q.hp, ko: ko ? 1 : 0 });
+        if (ko) this.checkEnd();
+        return;
+      }
       case 'leave': this.drop(p, true); return;
     }
   }
@@ -638,9 +658,11 @@ export class Room extends DurableObject {
     if (this.cfg && this.st === 'lobby') this.start();
   }
   start() {
-    this.st = 'count'; this.seed = 1 + Math.floor(Math.random() * 99999); this.finN = 0; this.deadline = 0; this.tgo = Date.now() + 3000;
-    for (const p of this.players.values()) { p.fin = null; p.rank = 0; p.c = 0; p.f = 0; }
-    this.all({ t: 'go', in: 3000, course: this.cfg.course, len: this.cfg.len, seed: this.seed });
+    const box = this.cfg.game === 'box-ring';
+    if (box && [...this.players.values()].filter(x => !x.away).length < 2) { const h = this.players.get(this.cfg.hostPid); if (h) this.send(h, { t: 'tip', c: 'need2' }); return; }
+    this.st = 'count'; this.seed = 1 + Math.floor(Math.random() * 99999); this.finN = 0; this.deadline = 0; this.tgo = Date.now() + 3000; this.koN = 0;
+    for (const p of this.players.values()) { p.fin = null; p.rank = 0; p.c = 0; p.f = 0; p.hp = BOX_HP; p.ko = 0; p.out = 0; p.kos = 0; p.dmg = 0; p.hitT = {}; }
+    this.all({ t: 'go', in: 3000, game: this.cfg.game, course: this.cfg.course, len: this.cfg.len, seed: this.seed });
     this.broadcastRoom(); this.report();
     this.after(3000, () => { if (this.st === 'count') { this.st = 'race'; this.t0 = Date.now(); this.broadcastRoom(); this.report(); } });
   }
@@ -650,17 +672,29 @@ export class Room extends DurableObject {
     if (this.st === 'race' || this.st === 'count') {
       if (this.dirty) {
         this.dirty = false; const rows = [];
-        for (const p of this.players.values()) if (!p.away) rows.push([p.slot, +p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), +p.yaw.toFixed(2), p.c, p.f, p.fin == null ? 0 : 1]);
+        for (const p of this.players.values()) if (!p.away) rows.push(this.cfg.game === 'box-ring' ? [p.slot, +p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), +p.yaw.toFixed(2), p.hp, p.f, p.ko ? 1 : 0] : [p.slot, +p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), +p.yaw.toFixed(2), p.c, p.f, p.fin == null ? 0 : 1]);
         if (rows.length > 1) this.all({ t: 's', p: rows });
       }
-      if (this.st === 'race' && ((this.deadline && now > this.deadline) || now - this.t0 > 15 * 60e3)) this.endRace();
+      if (this.st === 'race' && this.cfg.game === 'box-ring') { if (now - this.t0 > BOX_TIME) this.endBox(); }
+      else if (this.st === 'race' && ((this.deadline && now > this.deadline) || now - this.t0 > 15 * 60e3)) this.endRace();
     }
     for (const p of this.players.values()) if (p.ws && now - p.seen > 40e3) { p.seen = now; try { p.ws.close(4004, 'idle'); } catch (e) { /* geç */ } }      // sessiz bağlantı
   }
   checkEnd() {
     if (this.st !== 'race') return;
+    if (this.cfg.game === 'box-ring') { if ([...this.players.values()].filter(p => !p.ko && !p.away).length <= 1) this.endBox(); return; }
     const live = [...this.players.values()].filter(p => !p.away);
     if (!live.length || live.every(p => p.fin != null)) this.endRace();
+  }
+  endBox() {                                                                                // son ayakta kalan kazanır; süre dolarsa en çok canı olan
+    if (this.st !== 'race') return;
+    const rows = [...this.players.values()].map(p => ({ pid: p.pid, name: p.name, slot: p.slot, hp: p.hp, kos: p.kos, dmg: p.dmg, ko: p.ko, out: p.out, away: p.away ? 1 : 0 }))
+      .sort((a, b) => (a.ko !== b.ko ? a.ko - b.ko : a.ko ? b.out - a.out : (b.away ? 0 : 1) - (a.away ? 0 : 1) || b.hp - a.hp || b.dmg - a.dmg));
+    rows.forEach((r, i) => { r.rank = i + 1; });
+    const win = rows.length && !rows[0].ko && !rows[0].away ? rows[0].pid : null;
+    if (win) { const w = this.players.get(win); if (w) w.w++; }
+    this.st = 'lobby'; this.last = rows;
+    this.all({ t: 'end', game: 'box-ring', res: rows.map(r => ({ pid: r.pid, name: r.name, slot: r.slot, hp: r.hp, kos: r.kos, dmg: r.dmg, rank: r.rank })), win }); this.broadcastRoom(); this.report();
   }
   endRace() {
     if (this.st !== 'race') return;
@@ -707,7 +741,7 @@ export default {
         if (req.headers.get('Upgrade') !== 'websocket') return json({ error: 'ws' }, 426);
         return stubOf(env.ROOMS, 'r' + m[1]).fetch(req);
       }
-      if (p === '/') return new Response('Tıkır Kule oda sunucusu', { status: 200, headers: CORS });
+      if (p === '/') return new Response('TikGames oda sunucusu', { status: 200, headers: CORS });
       return json({ error: 'nf' }, 404);
     } catch (e) { return json({ error: String(e && e.message || e) }, 500); }
   }
