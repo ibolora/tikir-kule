@@ -35,7 +35,7 @@ const GAMES = ['tikir-kule', 'box-ring'];
 const gameOf = v => (GAMES.includes(String(v)) ? String(v) : 'tikir-kule');
 const BOX_HP = 100, BOX_TIME = 180e3;
 /* vuruş türleri: 1 yumruk · 2 tekme · 3 aparkat · 4 kafa. d: hasar, r: en çok mesafe (gecikme payı dahil), cd: aynı kişiden art arda en kısa süre (ms) */
-const BOX_MV = { 1: { d: 6, r: 2.0, cd: 190 }, 2: { d: 9, r: 2.4, cd: 380 }, 3: { d: 12, r: 1.9, cd: 480 }, 4: { d: 10, r: 1.7, cd: 420 } };
+const BOX_MV = { 1: { d: 6, r: 2.3, cd: 130 }, 2: { d: 9, r: 2.7, cd: 270 }, 3: { d: 12, r: 2.2, cd: 300 }, 4: { d: 10, r: 2.0, cd: 290 } };
 const COURSES = 100;
 
 /* ---------- kullanıcı adı kuralları (istemcideki ile aynı) ---------- */
