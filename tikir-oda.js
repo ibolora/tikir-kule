@@ -98,6 +98,8 @@ const ADMIN_SALT = '9fd5800d7ff461f2', ADMIN_HASH = 'ffb09b4d7e9fbf6e85dc4d79ff2
 const sha256hex = async str => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str)))].map(x => x.toString(16).padStart(2, '0')).join('');
 
 /* ---------- hesap yardımcıları ---------- */
+/* Google Cloud projesi "TikGames" OAuth istemci kimlikleri (herkese açık bilgiler; yönetim panelinden değiştirilebilir) */
+const G_IOS = '240654856634-7jm5p57eckqprpt712houmtj3nr7kp9j.apps.googleusercontent.com', G_WEB = '240654856634-n7epjpd3n3hbjp3bgd3iquaf29po3458.apps.googleusercontent.com';
 const PASS_MIN = 6, PASS_MAX = 64, PBKDF2_N = 100000;
 const nrec = (me, now) => (me.acc ? { pid: me.pid, name: me.name, seen: now, acc: 1 } : { pid: me.pid, name: me.name, seen: now });
 const hex = u8 => [...u8].map(x => x.toString(16).padStart(2, '0')).join('');
@@ -433,7 +435,7 @@ export class Registry extends DurableObject {
   /* ---- hesaplar: kullanıcı adı + e-posta + telefon + şifre, Google ve Apple ile giriş ----
    * Kimlik yine pid + tok'tur; hesap, bu kimliğe e-posta/telefon/şifre bağlar. Başka telefondan ya da uygulama silinip
    * yüklenince kullanıcı adı + şifre (veya Google/Apple) ile aynı pid + tok geri alınır. Kayıtlı adlar süre dolsa da kimseye geçmez. */
-  async authCfg() { if (!this._auth) this._auth = (await this.ctx.storage.get('auth')) || { gWeb: '', gIos: '' }; return { gWeb: this._auth.gWeb || '', gIos: this._auth.gIos || '' }; }
+  async authCfg() { if (!this._auth) this._auth = (await this.ctx.storage.get('auth')) || { gWeb: G_WEB, gIos: G_IOS }; return { gWeb: this._auth.gWeb || '', gIos: this._auth.gIos || '' }; }
   limit(key, max, win) {
     const now = Date.now(), r = this.fails.get(key);
     if (r && now - r.t < win) { if (r.n >= max) return false; r.n++; } else this.fails.set(key, { n: 1, t: now });
