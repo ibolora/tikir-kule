@@ -10,8 +10,11 @@ workflows:
       app_store_connect: "Codemagic MyVibe"
     environment:
       ios_signing:
-        distribution_type: app_store
-        bundle_identifier: com.tikirkule.oyun
+        # Codemagic'te saklanan imza dosyaları (Sign In with Apple eklenmiş profil)
+        provisioning_profiles:
+          - tikir_profile_apple
+        certificates:
+          - hamam_cert
       xcode: "26.4"
     scripts:
       - name: Projeyi ac
