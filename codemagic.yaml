@@ -10,11 +10,8 @@ workflows:
       app_store_connect: "Codemagic MyVibe"
     environment:
       ios_signing:
-        # Codemagic'te saklanan imza dosyaları (Sign In with Apple eklenmiş profil)
-        provisioning_profiles:
-          - tikir_profile_apple
-        certificates:
-          - hamam_cert
+        distribution_type: app_store
+        bundle_identifier: com.tikirkule.oyun
       xcode: "26.4"
     scripts:
       - name: Projeyi ac
@@ -23,6 +20,8 @@ workflows:
           rm -rf ios
           mkdir ios
           unzip -q tikir-ios.zip -d ios
+          # Kar Küreme greyder modeli zip'in dışında (GitHub web yükleme sınırı yüzünden ayrı dosya)
+          cp grader.glb ios/Web/grader.glb
       - name: Xcode projesini uret
         script: |
           set -e
