@@ -34,7 +34,8 @@ const DAY = 24 * 3600e3;
 const NAME_TTL = 150 * DAY;          // bu kadar süre hiç görünmeyen adlar yeniden alınabilir
 const MAX_PLAYERS = 10;
 /* Oyun türleri: oda hangi oyuna ait (istemcideki GAMES kimlikleriyle aynı). Box ringi: sunucu can/vuruş/elenme kararını verir, hareket istemcide. */
-const GAMES = ['tikir-kule', 'box-ring', 'zombi-gecesi'];
+const GAMES = ['tikir-kule', 'box-ring', 'zombi-gecesi', 'go-kart'];
+const KG = 'go-kart';                                                                     // Go-Kart: yarış (bitişi sunucu sayar), botları ve eşyaları oyuncular 'kr' ile herkese yollar
 const ZG = 'zombi-gecesi';                                                                  // Zombi Gecesi: zombileri oda kurucusu yönetir; sunucu oyun verisini aktarır ('zr'), sonu kurucu bildirir ('zend')
 const gameOf = v => (GAMES.includes(String(v)) ? String(v) : 'tikir-kule');
 const BOX_HP = 100, BOX_TIME = 180e3;
@@ -846,6 +847,14 @@ export class Room extends DurableObject {
         p.seen = now;
         if (host) { for (const q of this.players.values()) if (q !== p && q.ws && !q.away) this.send(q, { t: 'zr', from: p.slot, d }); }
         else { const h = this.players.get(this.cfg.hostPid); if (h && h.ws && !h.away) this.send(h, { t: 'zr', from: p.slot, d }); if (d.k === 'g') for (const q of this.players.values()) if (q !== p && q !== h && q.ws && !q.away) this.send(q, { t: 'zr', from: p.slot, d }); }
+        return;
+      }
+      case 'kr': {                                                                         // Go-Kart oyun verisi (bot konumları, kullanılan eşyalar): herkese aktarılır
+        if (this.cfg.game !== KG || (this.st !== 'race' && this.st !== 'count')) return;
+        const now = Date.now(); if (now - p.zrT >= 1000) { p.zrT = now; p.zrN = 0; } if (++p.zrN > 30) return;
+        const d = m.d; if (!d || typeof d !== 'object') return; if (JSON.stringify(d).length > 4000) return;
+        p.seen = now;
+        for (const q of this.players.values()) if (q !== p && q.ws && !q.away) this.send(q, { t: 'kr', from: p.slot, d });
         return;
       }
       case 'zend': {                                                                       // kurucu: herkes öldü ya da 100 tur bitti
