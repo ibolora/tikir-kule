@@ -34,7 +34,8 @@ const DAY = 24 * 3600e3;
 const NAME_TTL = 150 * DAY;          // bu kadar süre hiç görünmeyen adlar yeniden alınabilir
 const MAX_PLAYERS = 10;
 /* Oyun türleri: oda hangi oyuna ait (istemcideki GAMES kimlikleriyle aynı). Box ringi: sunucu can/vuruş/elenme kararını verir, hareket istemcide. */
-const GAMES = ['tikir-kule', 'box-ring'];
+const GAMES = ['tikir-kule', 'box-ring', 'zombi-gecesi'];
+const ZG = 'zombi-gecesi';                                                                  // Zombi Gecesi: zombileri oda kurucusu yönetir; sunucu oyun verisini aktarır ('zr'), sonu kurucu bildirir ('zend')
 const gameOf = v => (GAMES.includes(String(v)) ? String(v) : 'tikir-kule');
 const BOX_HP = 100, BOX_TIME = 180e3;
 /* vuruş türleri: 1 yumruk · 2 tekme · 3 aparkat · 4 kafa. d: hasar, r: en çok mesafe (gecikme payı dahil), cd: aynı kişiden art arda en kısa süre (ms) */
@@ -746,7 +747,7 @@ export class Room extends DurableObject {
       if (this.st !== 'lobby') { this.fail(ws, 'busy'); return null; }
       if (this.players.size >= this.cfg.max) { this.fail(ws, 'full'); return null; }
       let slot = 0; const used = new Set([...this.players.values()].map(x => x.slot)); while (used.has(slot)) slot++;
-      p = { pid, name: who.name, ws, slot, away: 0, seen: Date.now(), w: 0, x: 0, y: 0, z: 0, yaw: 0, c: 0, f: 0, fin: null, lastP: 0, joined: Date.now(), vc: 0, sigT: 0, sigN: 0, vcT: 0, hp: BOX_HP, ko: 0, out: 0, kos: 0, dmg: 0, hitT: {} };
+      p = { zrT: 0, zrN: 0, pid, name: who.name, ws, slot, away: 0, seen: Date.now(), w: 0, x: 0, y: 0, z: 0, yaw: 0, c: 0, f: 0, fin: null, lastP: 0, joined: Date.now(), vc: 0, sigT: 0, sigN: 0, vcT: 0, hp: BOX_HP, ko: 0, out: 0, kos: 0, dmg: 0, hitT: {} };
       this.players.set(pid, p);
     }
     this.send(p, { t: 'hi', you: pid, room: this.snap() });
@@ -838,6 +839,19 @@ export class Room extends DurableObject {
         if (ko) this.checkEnd();
         return;
       }
+      case 'zr': {                                                                         // Zombi Gecesi oyun verisi: kurucudan herkese, diğerlerinden yalnız kurucuya
+        if (this.cfg.game !== ZG || this.st !== 'race') return;
+        const now = Date.now(); if (now - p.zrT >= 1000) { p.zrT = now; p.zrN = 0; } if (++p.zrN > 40) return;
+        const d = m.d; if (!d || typeof d !== 'object') return; const raw = JSON.stringify(d); if (raw.length > 24000) return;
+        p.seen = now;
+        if (host) { for (const q of this.players.values()) if (q !== p && q.ws && !q.away) this.send(q, { t: 'zr', from: p.slot, d }); }
+        else { const h = this.players.get(this.cfg.hostPid); if (h && h.ws && !h.away) this.send(h, { t: 'zr', from: p.slot, d }); if (d.k === 'g') for (const q of this.players.values()) if (q !== p && q !== h && q.ws && !q.away) this.send(q, { t: 'zr', from: p.slot, d }); }
+        return;
+      }
+      case 'zend': {                                                                       // kurucu: herkes öldü ya da 100 tur bitti
+        if (this.cfg.game !== ZG || !host || this.st !== 'race') return;
+        this.endZombi(Math.max(1, Math.min(100, m.round | 0)), Math.max(0, m.score | 0), !!m.win); return;
+      }
       case 'leave': this.drop(p, true); return;
     }
   }
@@ -877,6 +891,7 @@ export class Room extends DurableObject {
         if (rows.length > 1) this.all({ t: 's', p: rows });
       }
       if (this.st === 'race' && this.cfg.game === 'box-ring') { if (now - this.t0 > BOX_TIME) this.endBox(); }
+      else if (this.st === 'race' && this.cfg.game === ZG) { if (now - this.t0 > 3 * 3600e3) this.endZombi(0, 0, false); }
       else if (this.st === 'race' && ((this.deadline && now > this.deadline) || now - this.t0 > 15 * 60e3)) this.endRace();
     }
     for (const p of this.players.values()) if (p.ws && now - p.seen > 40e3) { p.seen = now; try { p.ws.close(4004, 'idle'); } catch (e) { /* geç */ } }      // sessiz bağlantı
@@ -884,6 +899,7 @@ export class Room extends DurableObject {
   checkEnd() {
     if (this.st !== 'race') return;
     if (this.cfg.game === 'box-ring') { if ([...this.players.values()].filter(p => !p.ko && !p.away).length <= 1) this.endBox(); return; }
+    if (this.cfg.game === ZG) { if (![...this.players.values()].some(p => !p.away)) this.endZombi(0, 0, false); return; }
     const live = [...this.players.values()].filter(p => !p.away);
     if (!live.length || live.every(p => p.fin != null)) this.endRace();
   }
@@ -896,6 +912,13 @@ export class Room extends DurableObject {
     if (win) { const w = this.players.get(win); if (w) w.w++; }
     this.st = 'lobby'; this.last = rows;
     this.all({ t: 'end', game: 'box-ring', res: rows.map(r => ({ pid: r.pid, name: r.name, slot: r.slot, hp: r.hp, kos: r.kos, dmg: r.dmg, rank: r.rank })), win }); this.broadcastRoom(); this.report();
+  }
+  endZombi(round, score, win) {                                                             // takım oyunu: herkes aynı sonucu alır
+    if (this.st !== 'race') return;
+    const rows = [...this.players.values()].map(p => ({ pid: p.pid, name: p.name, slot: p.slot, hp: p.c | 0 }));
+    if (win) for (const p of this.players.values()) p.w++;
+    this.st = 'lobby'; this.last = null;
+    this.all({ t: 'end', game: ZG, round, score, win: win ? 1 : 0, res: rows }); this.broadcastRoom(); this.report();
   }
   endRace() {
     if (this.st !== 'race') return;

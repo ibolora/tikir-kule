@@ -22,6 +22,8 @@ workflows:
           unzip -q tikir-ios.zip -d ios
           # Kar Küreme greyder modeli zip'in dışında (GitHub web yükleme sınırı yüzünden ayrı dosya)
           cp grader.glb ios/Web/grader.glb
+          # Zombi Gecesi karakter modelleri de zip'in dışında
+          cp zassets.js ios/Web/zassets.js
       - name: Xcode projesini uret
         script: |
           set -e

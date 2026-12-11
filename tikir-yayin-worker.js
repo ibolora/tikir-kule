@@ -9,7 +9,7 @@
  * Gizli değerler (Cloudflare > Worker > Settings > Variables and Secrets):
  *   EULER_KEY      (Secret, zorunlu)  Eulerstream API anahtarı
  *   BUNDLE_ID      (isteğe bağlı)     varsayılan com.tikirkule.oyun
- *   PRODUCT_IDS    (isteğe bağlı)     virgüllü ürün kimlikleri, varsayılan com.tikirkule.oyun.yayin_aylik,com.tikirkule.oyun.box_yayin_aylik,com.tikirkule.oyun.kar_yayin_aylik (oyuna özel abonelikler)
+ *   PRODUCT_IDS    (isteğe bağlı)     virgüllü ürün kimlikleri, varsayılan com.tikirkule.oyun.yayin_aylik,com.tikirkule.oyun.box_yayin_aylik,com.tikirkule.oyun.kar_yayin_aylik,com.tikirkule.oyun.zombi_yayin_aylik (oyuna özel abonelikler)
  *   ALLOW_SANDBOX  (isteğe bağlı)     "0": TestFlight / App Review (Sandbox) abonelikleri reddedilir (varsayılan: kabul)
  *   MAX_CONN       (isteğe bağlı)     bu sunucunun aynı anda açabileceği yayın sayısı, varsayılan 90
  *   DEBUG          (isteğe bağlı)     "1": ilk gelen Euler mesajlarını günlüğe yazar (biçimi görmek için)
@@ -121,7 +121,7 @@ async function verifyJws(jws, env = {}) {
   const at = Number(p.signedDate) || Date.now();
   for (const c of [leaf, inter]) if (at < c.from || at > c.to) throw new Error('sertifika süresi');
   const bundle = env.BUNDLE_ID || 'com.tikirkule.oyun';
-  const products = String(env.PRODUCT_IDS || 'com.tikirkule.oyun.yayin_aylik,com.tikirkule.oyun.box_yayin_aylik,com.tikirkule.oyun.kar_yayin_aylik').split(',').map(s => s.trim());
+  const products = String(env.PRODUCT_IDS || 'com.tikirkule.oyun.yayin_aylik,com.tikirkule.oyun.box_yayin_aylik,com.tikirkule.oyun.kar_yayin_aylik,com.tikirkule.oyun.zombi_yayin_aylik').split(',').map(s => s.trim());
   if (p.bundleId !== bundle) throw new Error('uygulama');
   if (!products.includes(p.productId)) throw new Error('ürün');
   if (p.revocationDate) throw new Error('iptal');
