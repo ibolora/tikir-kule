@@ -850,7 +850,8 @@ export class Room extends DurableObject {
       }
       case 'zend': {                                                                       // kurucu: herkes öldü ya da 100 tur bitti
         if (this.cfg.game !== ZG || !host || this.st !== 'race') return;
-        this.endZombi(Math.max(1, Math.min(100, m.round | 0)), Math.max(0, m.score | 0), !!m.win); return;
+        const sb = Array.isArray(m.sb) ? m.sb.slice(0, 10).filter(r => Array.isArray(r)).map(r => [Math.max(0, Math.min(9, r[0] | 0)), Math.max(0, Math.min(1e6, r[1] | 0)), Math.max(0, Math.min(1e8, r[2] | 0)), Math.max(0, Math.min(999, r[3] | 0))]) : [];
+        this.endZombi(Math.max(1, Math.min(100, m.round | 0)), Math.max(0, m.score | 0), !!m.win, sb); return;
       }
       case 'leave': this.drop(p, true); return;
     }
@@ -913,12 +914,15 @@ export class Room extends DurableObject {
     this.st = 'lobby'; this.last = rows;
     this.all({ t: 'end', game: 'box-ring', res: rows.map(r => ({ pid: r.pid, name: r.name, slot: r.slot, hp: r.hp, kos: r.kos, dmg: r.dmg, rank: r.rank })), win }); this.broadcastRoom(); this.report();
   }
-  endZombi(round, score, win) {                                                             // takım oyunu: herkes aynı sonucu alır
+  endZombi(round, score, win, sb) {                                                         // takım oyunu; sıralama: öldürülen zombi (kurucunun saydığı)
     if (this.st !== 'race') return;
-    const rows = [...this.players.values()].map(p => ({ pid: p.pid, name: p.name, slot: p.slot, hp: p.c | 0 }));
+    sb = sb || [];
+    const rows = [...this.players.values()].map(p => { const r = sb.find(x => x[0] === p.slot) || [p.slot, 0, 0, 0]; return { pid: p.pid, name: p.name, slot: p.slot, kills: r[1], boss: r[2], deaths: r[3] }; })
+      .sort((a, b) => b.kills - a.kills || b.boss - a.boss || a.deaths - b.deaths);
+    rows.forEach((r, i) => { r.rank = i + 1; });
     if (win) for (const p of this.players.values()) p.w++;
     this.st = 'lobby'; this.last = null;
-    this.all({ t: 'end', game: ZG, round, score, win: win ? 1 : 0, res: rows }); this.broadcastRoom(); this.report();
+    this.all({ t: 'end', game: ZG, round, score, win: win ? 1 : 0, res: rows, sb }); this.broadcastRoom(); this.report();
   }
   endRace() {
     if (this.st !== 'race') return;
