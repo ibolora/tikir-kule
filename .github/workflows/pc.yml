@@ -1,4 +1,4 @@
-name: Tikir Kule PC (Windows)
+name: TikGames PC (Windows)
 
 on:
   workflow_dispatch:
@@ -16,6 +16,17 @@ jobs:
         with:
           node-version: 20
 
+      # oyun dosyalari: iOS paketindeki sayfalar + kok dizindeki model dosyalari (her surumde guncel)
+      - name: Oyun dosyalarini hazirla
+        shell: pwsh
+        run: |
+          if (Test-Path desktop/app) { Remove-Item desktop/app -Recurse -Force }
+          New-Item -ItemType Directory -Path desktop/app | Out-Null
+          Expand-Archive -Path tikir-ios.zip -DestinationPath zz -Force
+          Copy-Item zz/Web/*.html desktop/app/
+          Copy-Item hassets*.js, zassets.js, grader.glb desktop/app/
+          Get-ChildItem desktop/app | Format-Table Name, Length
+
       - name: Bagimliliklari kur
         working-directory: desktop
         run: npm install --no-audit --no-fund
@@ -30,8 +41,8 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: TikirKule-PC
-          path: desktop/release/TikirKule-PC.exe
+          name: TikGames-PC
+          path: desktop/release/TikGames-PC.exe
 
       - name: Surum olarak yayinla (indirme baglantisi)
         shell: bash
@@ -40,4 +51,4 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh release delete pc-latest --yes --cleanup-tag || true
-          gh release create pc-latest desktop/release/TikirKule-PC.exe --target "${{ github.sha }}" --title "Tikir Kule PC (Windows)" --notes "Windows icin tek dosyalik uygulama. Indirip cift tikla; kurulum gerekmez."
+          gh release create pc-latest desktop/release/TikGames-PC.exe --target "${{ github.sha }}" --title "TikGames PC (Windows)" --notes "TikGames: Tikir Kule, Box Ringi, Kar Kureme, Zombi Gecesi, Dugun Halayi. Windows icin tek dosyalik uygulama; indirip cift tikla, kurulum gerekmez."
