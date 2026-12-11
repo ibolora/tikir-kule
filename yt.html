@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>TikGames müzik</title>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}#p{position:absolute;inset:0;width:100%;height:100%}</style>
+</head>
+<body>
+<div id="p"></div>
+<script>
+/* TikGames oyunları için YouTube oynatıcı: ?v=VIDEO_ID · bitince baştan çalar.
+ * Oyun → bu sayfa: { yt:'play' | 'pause' | 'vol', v } · bu sayfa → oyun: { yt:'state', s, err, title } */
+const Q = new URLSearchParams(location.search), VID = (Q.get('v') || '').replace(/[^\w-]/g, '').slice(0, 20);
+let P = null, ready = false, wantPlay = Q.get('auto') === '1', vol = Math.max(0, Math.min(100, Number(Q.get('vol') || 80)));
+const tell = o => { try { parent.postMessage(Object.assign({ yt: 'state' }, o), '*'); } catch (e) { /* geç */ } };
+window.onYouTubeIframeAPIReady = () => {
+  P = new YT.Player('p', {
+    videoId: VID, width: '100%', height: '100%',
+    playerVars: { autoplay: wantPlay ? 1 : 0, playsinline: 1, controls: 1, rel: 0, modestbranding: 1, loop: 1, playlist: VID, origin: location.origin },
+    events: {
+      onReady: () => { ready = true; P.setVolume(vol); if (wantPlay) P.playVideo(); let t = ''; try { t = P.getVideoData().title || ''; } catch (e) { /* geç */ } tell({ s: 'ready', title: t }); },
+      onStateChange: e => {
+        if (e.data === YT.PlayerState.ENDED) { P.seekTo(0, true); P.playVideo(); }          // bitince baştan
+        tell({ s: e.data === 1 ? 'playing' : e.data === 2 ? 'paused' : e.data === 0 ? 'ended' : e.data === 3 ? 'buffering' : 'other' });
+      },
+      onError: e => tell({ s: 'error', err: e.data })
+    }
+  });
+};
+addEventListener('message', e => {
+  const m = e.data || {}; if (!m || typeof m.yt !== 'string') return;
+  if (m.yt === 'play') { wantPlay = true; if (ready) P.playVideo(); }
+  else if (m.yt === 'pause') { wantPlay = false; if (ready) P.pauseVideo(); }
+  else if (m.yt === 'vol') { vol = Math.max(0, Math.min(100, Number(m.v) || 0)); if (ready) P.setVolume(vol); }
+});
+const s = document.createElement('script'); s.src = 'https://www.youtube.com/iframe_api'; document.head.appendChild(s);
+</script>
+</body>
+</html>
