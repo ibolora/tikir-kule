@@ -1,0 +1,53 @@
+name: Kart modelleri indir
+# Sketchfab (CC BY) modelleri SKETCHFAB_TOKEN gizli anahtarıyla, Poly Haven (CC0) doku ve gökyüzü dosyalarını
+# anahtarsız indirir; hepsini "kart-assets" adlı sürüme (release) dosya olarak koyar.
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  indir:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Sketchfab modelleri
+        env:
+          SKETCHFAB_TOKEN: ${{ secrets.SKETCHFAB_TOKEN }}
+        run: |
+          set -e
+          mkdir -p out
+          if [ -z "$SKETCHFAB_TOKEN" ]; then echo "SKETCHFAB_TOKEN gizli anahtarı eklenmemiş"; exit 1; fi
+          # ad uid
+          cat > list.txt <<'EOF'
+          kart_ka100 512f52e056b542b8822626e967c9f392
+          kart_f9 4462e8d8d0784c1f91f06c18408b1deb
+          track_pack 4a863e7005d647adb2f72775cf41e808
+          bleacher 9c6a408163e74b05bbe1350cab71fb7e
+          rocket caaf15b49bac4144b6c6be577c2b872a
+          EOF
+          while read -r name uid; do
+            [ -z "$name" ] && continue
+            echo "== $name ($uid)"
+            curl -sf -H "Authorization: Token $SKETCHFAB_TOKEN" "https://api.sketchfab.com/v3/models/$uid/download" -o dl.json
+            url=$(python3 -c "import json;d=json.load(open('dl.json'));print((d.get('gltf') or d.get('glb'))['url'])")
+            curl -sfL "$url" -o "out/$name.zip"
+            ls -la "out/$name.zip"
+          done < list.txt
+      - name: Poly Haven doku ve gökyüzü (CC0)
+        run: |
+          set -e
+          cd out
+          for t in asphalt_track grass_medium_01 gravel_road; do
+            for m in diff nor_gl rough; do
+              curl -sfL "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/$t/${t}_${m}_2k.jpg" -o "tex_${t}_${m}.jpg" || echo "yok: $t $m"
+            done
+          done
+          for h in kloofendal_48d_partly_cloudy_puresky qwantani_dusk_2_puresky rustig_koppie_puresky; do
+            curl -sfL "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/${h}_2k.hdr" -o "sky_${h}.hdr" || echo "yok: $h"
+          done
+          ls -la
+      - name: Sürüme yükle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete kart-assets -y --repo "$GITHUB_REPOSITORY" 2>/dev/null || true
+          gh release create kart-assets out/* --repo "$GITHUB_REPOSITORY" --title "Kart modelleri" --notes "Sketchfab CC BY modelleri + Poly Haven CC0 dokular" --prerelease
