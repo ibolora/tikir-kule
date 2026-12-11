@@ -24,6 +24,8 @@ workflows:
           cp grader.glb ios/Web/grader.glb
           # Zombi Gecesi karakter modelleri de zip'in dışında
           cp zassets.js ios/Web/zassets.js
+          # Düğün Halayı karakterleri (5 parça)
+          for i in 1 2 3 4 5; do cp hassets$i.js ios/Web/hassets$i.js; done
       - name: Xcode projesini uret
         script: |
           set -e

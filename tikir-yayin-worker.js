@@ -9,7 +9,7 @@
  * Gizli değerler (Cloudflare > Worker > Settings > Variables and Secrets):
  *   EULER_KEY      (Secret, zorunlu)  Eulerstream API anahtarı
  *   BUNDLE_ID      (isteğe bağlı)     varsayılan com.tikirkule.oyun
- *   PRODUCT_IDS    (isteğe bağlı)     virgüllü ürün kimlikleri, varsayılan com.tikirkule.oyun.yayin_aylik,com.tikirkule.oyun.box_yayin_aylik,com.tikirkule.oyun.kar_yayin_aylik,com.tikirkule.oyun.zombi_yayin_aylik (oyuna özel abonelikler)
+ *   PRODUCT_IDS    (isteğe bağlı)     virgüllü ürün kimlikleri, varsayılan com.tikirkule.oyun.yayin_aylik,com.tikirkule.oyun.box_yayin_aylik,com.tikirkule.oyun.kar_yayin_aylik,com.tikirkule.oyun.zombi_yayin_aylik,com.tikirkule.oyun.halay_yayin_aylik (oyuna özel abonelikler)
  *   ALLOW_SANDBOX  (isteğe bağlı)     "0": TestFlight / App Review (Sandbox) abonelikleri reddedilir (varsayılan: kabul)
  *   MAX_CONN       (isteğe bağlı)     bu sunucunun aynı anda açabileceği yayın sayısı, varsayılan 90
  *   DEBUG          (isteğe bağlı)     "1": ilk gelen Euler mesajlarını günlüğe yazar (biçimi görmek için)
@@ -121,7 +121,7 @@ async function verifyJws(jws, env = {}) {
   const at = Number(p.signedDate) || Date.now();
   for (const c of [leaf, inter]) if (at < c.from || at > c.to) throw new Error('sertifika süresi');
   const bundle = env.BUNDLE_ID || 'com.tikirkule.oyun';
-  const products = String(env.PRODUCT_IDS || 'com.tikirkule.oyun.yayin_aylik,com.tikirkule.oyun.box_yayin_aylik,com.tikirkule.oyun.kar_yayin_aylik,com.tikirkule.oyun.zombi_yayin_aylik').split(',').map(s => s.trim());
+  const products = String(env.PRODUCT_IDS || 'com.tikirkule.oyun.yayin_aylik,com.tikirkule.oyun.box_yayin_aylik,com.tikirkule.oyun.kar_yayin_aylik,com.tikirkule.oyun.zombi_yayin_aylik,com.tikirkule.oyun.halay_yayin_aylik').split(',').map(s => s.trim());
   if (p.bundleId !== bundle) throw new Error('uygulama');
   if (!products.includes(p.productId)) throw new Error('ürün');
   if (p.revocationDate) throw new Error('iptal');
@@ -199,8 +199,18 @@ function* gifts(text, log) {
   for (const m of list) {
     if (!m || typeof m !== 'object') continue;
     if (log) log(m);
-    if (GIFT_TYPES.has(kindOf(m))) yield flat(m.data || m.payload || m);
+    const k = kindOf(m);
+    if (GIFT_TYPES.has(k)) yield flat(m.data || m.payload || m);
+    else if (CHAT_TYPES.has(k)) { const c = chat(m.data || m.payload || m); if (c) yield c; }
   }
+}
+/* yorumlar (Düğün Halayı: "katıl", "kadın", "erkek") — yalnız kısa metin ve kimlik aktarılır */
+const CHAT_TYPES = new Set(['chat', 'chatmessage', 'webcastchatmessage', 'comment', 'webcastcomment']);
+function chat(d) {
+  const u = d.user || d.sender || {}, text = String(pick(d.comment, d.content, d.text, d.message) || '').slice(0, 120);
+  if (!text) return null;
+  const pic = picOf(d.pic, d.profilePictureUrl, u.profilePictureUrl, u.profilePicture, d.profilePicture, u);
+  return { chat: 1, userId: pick(u.userId, u.id, d.userId), uniqueId: pick(u.uniqueId, u.unique_id, d.uniqueId), nickname: pick(u.nickname, u.displayName, d.nickname), pic: pic || undefined, comment: text };
 }
 // Eulerstream'in hata cümlelerinden uygulamaya anlaşılır bir kod çıkarır
 function errCode(text) {
@@ -270,7 +280,7 @@ function session(server, env) {
         const text = typeof e.data === 'string' ? e.data : dec.decode(e.data);
         // tanı: yayın hizmetinden gelen hata/uyarı benzeri ilk iletiyi bir kez yaz (izleyici verisi içermeyen kısa iletiler)
         if (!warned && text.length < 400 && /error|fail|offline|live|limit|invalid|denied/i.test(text)) { warned = true; console.log('euler ileti:', text.slice(0, 200)); }
-        for (const g of gifts(text, env.DEBUG === '1' && sent++ < 8 ? x => console.log('euler:', JSON.stringify(x).slice(0, 600)) : null)) say({ t: 'gift', data: g });
+        for (const g of gifts(text, env.DEBUG === '1' && sent++ < 8 ? x => console.log('euler:', JSON.stringify(x).slice(0, 600)) : null)) say(g.chat ? { t: 'chat', data: g } : { t: 'gift', data: g });
       });
       upstream.addEventListener('close', e => { if (!closed) { console.log('euler kapandı:', e.code, String(e.reason || '').slice(0, 120)); active--; upstream = null; fail('offline', 'Yayın bağlantısı koptu', 4003); } });
       upstream.addEventListener('error', () => { if (!closed) { console.log('euler hata'); active--; upstream = null; fail('offline', 'Yayın bağlantısı koptu', 4003); } });
