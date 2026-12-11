@@ -1,5 +1,5 @@
 'use strict';
-/* Tıkır Kule — Windows (PC) uygulaması: oyun, tarayıcı olmadan kendi penceresinde açılır.
+/* TikGames — Windows (PC) uygulaması: tüm oyunlar (Tıkır Kule, Box Ringi, Kar Küreme, Zombi Gecesi, Düğün Halayı) kendi penceresinde açılır.
    TikTok LIVE Studio'da "pencere yakalama" ile yayına alınabilir. */
 const { app, BrowserWindow, Menu, session, shell } = require('electron');
 const path = require('path');
@@ -21,7 +21,7 @@ function pencereAc() {
     minHeight: 360,
     useContentSize: true,
     show: false,
-    title: 'Tıkır Kule',
+    title: 'TikGames',
     backgroundColor: '#070b1c',
     autoHideMenuBar: true,
     icon: path.join(__dirname, 'build', 'icon.png'),

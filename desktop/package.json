@@ -1,8 +1,8 @@
 {
-  "name": "tikir-kule-pc",
-  "productName": "TikirKule",
-  "version": "1.0.3",
-  "description": "Tıkır Kule — PC (Windows) uygulaması",
+  "name": "tikgames-pc",
+  "productName": "TikGames",
+  "version": "1.0.6",
+  "description": "TikGames — PC (Windows) uygulaması: Tıkır Kule, Box Ringi, Kar Küreme, Zombi Gecesi, Düğün Halayı",
   "author": "ibolora",
   "license": "UNLICENSED",
   "private": true,
@@ -17,15 +17,30 @@
   },
   "build": {
     "appId": "com.tikirkule.pc",
-    "productName": "TikirKule",
-    "directories": { "output": "release" },
-    "files": ["main.js", "app/**/*", "build/icon.png"],
+    "productName": "TikGames",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.js",
+      "app/**/*",
+      "build/icon.png"
+    ],
     "asar": true,
     "win": {
-      "target": [{ "target": "portable", "arch": ["x64"] }],
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
       "icon": "build/icon.png",
-      "artifactName": "TikirKule-PC.${ext}"
+      "artifactName": "TikGames-PC.${ext}"
     },
-    "portable": { "artifactName": "TikirKule-PC.${ext}" }
+    "portable": {
+      "artifactName": "TikGames-PC.${ext}"
+    }
   }
 }
