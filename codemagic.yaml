@@ -26,6 +26,9 @@ workflows:
           cp zassets.js ios/Web/zassets.js
           # Düğün Halayı karakterleri (5 parça)
           for i in 1 2 3 4 5 6 7 8 9 10; do cp hassets$i.js ios/Web/hassets$i.js; done
+          # Go-Kart modelleri, dokular, gökyüzü (5 parça)
+          for i in 1 2 3 4 5; do cp kassets$i.js ios/Web/kassets$i.js; done
+          cp kart.html ios/Web/kart.html
       - name: Xcode projesini uret
         script: |
           set -e
