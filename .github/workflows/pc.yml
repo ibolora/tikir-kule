@@ -24,7 +24,7 @@ jobs:
           New-Item -ItemType Directory -Path desktop/app | Out-Null
           Expand-Archive -Path tikir-ios.zip -DestinationPath zz -Force
           Copy-Item zz/Web/*.html desktop/app/
-          Copy-Item hassets*.js, zassets.js, grader.glb desktop/app/
+          Copy-Item hassets*.js, kassets*.js, kart.html, zassets.js, grader.glb desktop/app/
           Get-ChildItem desktop/app | Format-Table Name, Length
 
       - name: Bagimliliklari kur
@@ -51,4 +51,4 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh release delete pc-latest --yes --cleanup-tag || true
-          gh release create pc-latest desktop/release/TikGames-PC.exe --target "${{ github.sha }}" --title "TikGames PC (Windows)" --notes "TikGames: Tikir Kule, Box Ringi, Kar Kureme, Zombi Gecesi, Dugun Halayi. Windows icin tek dosyalik uygulama; indirip cift tikla, kurulum gerekmez."
+          gh release create pc-latest desktop/release/TikGames-PC.exe --target "${{ github.sha }}" --title "TikGames PC (Windows)" --notes "TikGames: Tikir Kule, Box Ringi, Kar Kureme, Zombi Gecesi, Dugun Halayi, Go-Kart. Windows icin tek dosyalik uygulama; indirip cift tikla, kurulum gerekmez."
