@@ -24,7 +24,7 @@ jobs:
           New-Item -ItemType Directory -Path desktop/app | Out-Null
           Expand-Archive -Path tikir-ios.zip -DestinationPath zz -Force
           Copy-Item zz/Web/*.html desktop/app/
-          Copy-Item hassets*.js, kassets*.js, kart.html, zassets.js, grader.glb desktop/app/
+          Copy-Item hassets*.js, kassets*.js, kart.html, massets*.js, mafia.html, zassets.js, grader.glb desktop/app/
           Get-ChildItem desktop/app | Format-Table Name, Length
 
       - name: Bagimliliklari kur
