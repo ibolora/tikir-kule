@@ -29,6 +29,9 @@ workflows:
           # Go-Kart modelleri, dokular, gökyüzü (5 parça)
           for i in 1 2 3 4 5; do cp kassets$i.js ios/Web/kassets$i.js; done
           cp kart.html ios/Web/kart.html
+          # Mafya: sayfa ve modeller zip'in dışında
+          for i in 1 2 3 4 5; do cp massets$i.js ios/Web/massets$i.js; done
+          cp mafia.html ios/Web/mafia.html
       - name: Xcode projesini uret
         script: |
           set -e
