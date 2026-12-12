@@ -1,0 +1,57 @@
+name: Mafya modelleri indir
+# Sketchfab (CC BY / Free Standard) modelleri SKETCHFAB_TOKEN ile, Poly Haven (CC0) doku ve gökyüzünü anahtarsız indirir;
+# hepsini "mafia-assets" sürümüne koyar.
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  indir:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Sketchfab modelleri
+        env:
+          SKETCHFAB_TOKEN: ${{ secrets.SKETCHFAB_TOKEN }}
+        run: |
+          set -e
+          mkdir -p out
+          cat > list.txt <<'EOL'
+          car_slk 03096be29f4d4e5ca3b7291207c002c8
+          van_t5 4607a5419ce24474a1471350162337ea
+          shops_london a80514d7781d4a388885ed00c263eb35
+          building_pack ecec5070c3564d429062f346355634c7
+          sedan_mid dab00c8791c34b6aab2130e68de6c2cb
+          sedan_compact 2ce316358582406691fcea73d15009ef
+          sedan_medium cb8fdecbc30d4618a6109d1de0e30a9e
+          pistol 7a0b78d873bb4f77af7375b7ccd9dc1d
+          sunglasses a1258dfd672a40a6b16118506f970cfe
+          store_int ce4d84c264ca43ee98fe18a5b5a6dfd9
+          store_props 87a7f07bf1414543a073060388294f59
+          EOL
+          while read -r name uid; do
+            [ -z "$name" ] && continue
+            echo "== $name ($uid)"
+            if curl -sf -H "Authorization: Token $SKETCHFAB_TOKEN" "https://api.sketchfab.com/v3/models/$uid/download" -o dl.json; then
+              url=$(python3 -c "import json;d=json.load(open('dl.json'));print((d.get('gltf') or d.get('glb'))['url'])")
+              curl -sfL "$url" -o "out/$name.zip" && ls -la "out/$name.zip"
+            else echo "indirilemedi: $name"; fi
+            curl -sf "https://api.sketchfab.com/v3/models/$uid" | python3 -c "import json,sys;d=json.load(sys.stdin);print('$name', '|', d['name'], '|', d['user']['displayName'], '|', d['license']['label'] if d.get('license') else '?', '|', d['viewerUrl'])" >> out/credits.txt || true
+          done < list.txt
+      - name: Poly Haven doku ve gökyüzü (CC0)
+        run: |
+          cd out
+          for t in asphalt_02 asphalt_track concrete_floor_worn_001 concrete_pavement_02 paving_stones_02 brick_wall_02; do
+            for m in diff nor_gl rough; do
+              curl -sfL "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/$t/${t}_${m}_2k.jpg" -o "tex_${t}_${m}.jpg" || echo "yok: $t $m"
+            done
+          done
+          for h in kloofendal_48d_partly_cloudy_puresky qwantani_dusk_2_puresky; do
+            curl -sfL "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/${h}_2k.hdr" -o "sky_${h}.hdr" || echo "yok: $h"
+          done
+          ls -la
+      - name: Sürüme yükle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete mafia-assets -y --repo "$GITHUB_REPOSITORY" 2>/dev/null || true
+          gh release create mafia-assets out/* --repo "$GITHUB_REPOSITORY" --title "Mafya modelleri" --notes "Sketchfab modelleri + Poly Haven CC0 dokular" --prerelease
